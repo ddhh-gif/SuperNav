@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
@@ -30,6 +32,7 @@ from supernav.runtime.subagents import ensure_backend_subagent
 NATIVE_SKILL_FULL_ACCESS_MARKER = ".native_skill_full_access"
 CODEX_PROVIDER_EXPERIMENT = "experiment"
 CODEX_PROVIDER_USER = "user"
+CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 
 
 def _effective_sandbox(project_dir: Path, agent_cfg: Mapping[str, Any]) -> Any:
@@ -488,8 +491,546 @@ def _merge_codex_session_timeline(
             existing_reasoning.add(key)
 
 
+def _app_server_extra_args(extra_args: Any) -> List[str]:
+    """Keep only options accepted by ``codex app-server``.
+
+    ``codex exec`` options such as ``--json``, ``-C``, ``--model`` and
+    ``--sandbox`` are not app-server flags. Their values belong in the
+    ``thread/start`` or ``turn/start`` requests instead.
+    """
+    if not isinstance(extra_args, list):
+        return []
+    kept: List[str] = []
+    index = 0
+    while index < len(extra_args):
+        arg = str(extra_args[index])
+        if arg in ("-c", "--config") and index + 1 < len(extra_args):
+            kept.extend([arg, str(extra_args[index + 1])])
+            index += 2
+            continue
+        if arg.startswith(("-c=", "--config=")):
+            kept.append(arg)
+        elif arg in ("--enable", "--disable") and index + 1 < len(extra_args):
+            kept.extend([arg, str(extra_args[index + 1])])
+            index += 2
+            continue
+        elif arg.startswith(("--enable=", "--disable=")):
+            kept.append(arg)
+        index += 1
+    return kept
+
+
+def _app_raw_event(
+    method: str, item: Mapping[str, Any], timestamp: float
+) -> Dict[str, Any] | None:
+    """Translate one app-server thread item into the ``codex exec --json``
+    line shape consumed by :func:`canonicalize_codex`.
+
+    The navigation transcript must keep using the existing canonicalization
+    path, so the translation happens on the way out rather than in the parser.
+    """
+    item_type = str(item.get("type") or "")
+    if item_type == "mcpToolCall":
+        call_id = item.get("id")
+        tool = str(item.get("tool") or "unknown")
+        server = str(item.get("server") or "")
+        if method == "item/started":
+            return {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": tool,
+                    "namespace": f"mcp__{server}" if server else "mcp__unknown",
+                    "call_id": call_id,
+                    "arguments": item.get("arguments") or {},
+                },
+                "timestamp": timestamp,
+            }
+        result = item.get("result")
+        error = item.get("error")
+        if error is not None:
+            call_result: Any = {"Err": error}
+        else:
+            content = result.get("content") if isinstance(result, dict) else result
+            call_result = {"Ok": {"content": content}}
+        return {
+            "type": "event_msg",
+            "payload": {
+                "type": "mcp_tool_call_end",
+                "call_id": call_id,
+                "invocation": {"tool": tool},
+                "result": call_result,
+            },
+            "timestamp": timestamp,
+        }
+    if item_type == "agentMessage" and method == "item/completed":
+        text = item.get("text")
+        if isinstance(text, str) and text.strip():
+            return {
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": text},
+                "timestamp": timestamp,
+            }
+    return None
+
+
+def _thread_id_from_start_result(result: Any) -> str | None:
+    if not isinstance(result, Mapping):
+        return None
+    thread = result.get("thread")
+    if isinstance(thread, Mapping):
+        thread_id = thread.get("id")
+        if isinstance(thread_id, str) and thread_id:
+            return thread_id
+    thread_id = result.get("threadId")
+    return thread_id if isinstance(thread_id, str) and thread_id else None
+
+
 class CodexAgent:
     name = "codex"
+
+    def __init__(self) -> None:
+        self._app_process: subprocess.Popen[bytes] | None = None
+        self._app_thread: str | None = None
+        self._app_stderr: Any = None
+        self._app_codex_home: Path | None = None
+        self._app_run_dir: Path | None = None
+        self._app_command: List[str] = []
+        self._app_timeout = 0
+        self._app_buffer = b""
+        self._app_next_id = 0
+        self._review_text = ""
+        self._nav_session_path: Path | None = None
+
+    # ------------------------------------------------------------------
+    # Persistent app-server session: navigation then review in one thread
+    # ------------------------------------------------------------------
+    def _app_send(self, message: Mapping[str, Any]) -> None:
+        if self._app_process is None or self._app_process.stdin is None:
+            raise RuntimeError("Codex app-server is not running")
+        self._app_process.stdin.write(
+            (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        )
+        self._app_process.stdin.flush()
+
+    def _app_read(self, deadline: float) -> Dict[str, Any]:
+        if self._app_process is None or self._app_process.stdout is None:
+            raise RuntimeError("Codex app-server is not running")
+        while b"\n" not in self._app_buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select(
+                [self._app_process.stdout], [], [], remaining
+            )[0]:
+                raise subprocess.TimeoutExpired(self._app_command, self._app_timeout)
+            chunk = os.read(self._app_process.stdout.fileno(), 65536)
+            if not chunk:
+                raise RuntimeError("Codex app-server exited")
+            self._app_buffer += chunk
+        line, self._app_buffer = self._app_buffer.split(b"\n", 1)
+        return json.loads(line)
+
+    def _app_handle_server_request(self, event: Mapping[str, Any]) -> None:
+        """Answer app-server -> client requests without breaking the turn."""
+        method = str(event.get("method") or "")
+        request_id = event.get("id")
+        if request_id is None:
+            return
+        if method == "account/chatgptAuthTokens/refresh":
+            try:
+                result = self._refresh_chatgpt_tokens()
+            except Exception as exc:  # noqa: BLE001 - surfaced to the server
+                self._app_send(
+                    {
+                        "id": request_id,
+                        "error": {
+                            "code": -32000,
+                            "message": f"ChatGPT token refresh failed: {exc}",
+                        },
+                    }
+                )
+            else:
+                self._app_send({"id": request_id, "result": result})
+            return
+        if method == "mcpServer/elicitation/request":
+            self._app_send({"id": request_id, "result": {"action": "decline"}})
+            return
+        if method in {
+            "item/commandExecution/requestApproval",
+            "item/fileChange/requestApproval",
+            "item/permissions/requestApproval",
+            "applyPatchApproval",
+            "execCommandApproval",
+        }:
+            self._app_send(
+                {
+                    "id": request_id,
+                    "result": {
+                        "decision": {
+                            "denied": {
+                                "rejection": (
+                                    "interactive approval is not available in this harness"
+                                )
+                            }
+                        }
+                    },
+                }
+            )
+            return
+        if method == "item/tool/call":
+            self._app_send(
+                {"id": request_id, "result": {"content": [], "isError": True}}
+            )
+            return
+        self._app_send(
+            {
+                "id": request_id,
+                "error": {
+                    "code": -32601,
+                    "message": f"Unsupported server request: {method}",
+                },
+            }
+        )
+
+    def _refresh_chatgpt_tokens(self) -> Dict[str, Any]:
+        """Refresh the ChatGPT OAuth token pair stored in this run's CODEX_HOME."""
+        import fcntl
+        import urllib.request
+
+        if self._app_codex_home is None:
+            raise RuntimeError("Codex app-server has no run-local CODEX_HOME")
+        auth_path = self._app_codex_home / "auth.json"
+        lock_path = self._app_codex_home / "auth-refresh.lock"
+        with lock_path.open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = json.loads(auth_path.read_text(encoding="utf-8"))
+            tokens = data.get("tokens") or {}
+            refresh_token = tokens.get("refresh_token")
+            if not refresh_token:
+                raise RuntimeError("auth.json has no tokens.refresh_token")
+            body = json.dumps(
+                {
+                    "client_id": CODEX_OAUTH_CLIENT_ID,
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                }
+            ).encode("utf-8")
+            request = urllib.request.Request(
+                "https://auth.openai.com/oauth/token",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            access_token = payload.get("access_token")
+            if not access_token:
+                raise RuntimeError("refresh response has no access_token")
+            tokens["access_token"] = access_token
+            if payload.get("refresh_token"):
+                tokens["refresh_token"] = payload["refresh_token"]
+            if payload.get("id_token"):
+                tokens["id_token"] = payload["id_token"]
+            data["tokens"] = tokens
+            data["last_refresh"] = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
+            )
+            auth_path.write_text(json.dumps(data), encoding="utf-8")
+            return {
+                "accessToken": access_token,
+                "chatgptAccountId": str(tokens.get("account_id") or ""),
+                "chatgptPlanType": None,
+            }
+
+    def _app_request(
+        self, method: str, params: Mapping[str, Any], deadline: float
+    ) -> Any:
+        self._app_next_id += 1
+        request_id = self._app_next_id
+        self._app_send({"id": request_id, "method": method, "params": params})
+        while True:
+            event = self._app_read(deadline)
+            if event.get("id") == request_id and "method" not in event:
+                if "error" in event:
+                    raise RuntimeError(
+                        f"Codex app-server {method} failed: {event['error']}"
+                    )
+                return event.get("result") or {}
+            if event.get("id") is not None and event.get("method"):
+                self._app_handle_server_request(event)
+
+    def _app_turn(
+        self,
+        prompt: str,
+        out: Any,
+        timeout_s: int,
+        *,
+        review: bool = False,
+    ) -> Dict[str, Any]:
+        """Send one turn and stream its events until ``turn/completed``."""
+        if self._app_thread is None:
+            raise RuntimeError("Codex app-server thread is not initialized")
+        self._app_timeout = timeout_s
+        deadline = time.monotonic() + timeout_s
+        self._app_next_id += 1
+        request_id = self._app_next_id
+        self._review_text = ""
+        self._app_send(
+            {
+                "id": request_id,
+                "method": "turn/start",
+                "params": {
+                    "threadId": self._app_thread,
+                    "input": [{"type": "text", "text": prompt}],
+                },
+            }
+        )
+        while True:
+            event = self._app_read(deadline)
+            method = str(event.get("method") or "")
+            params = event.get("params") or {}
+            if event.get("id") == request_id and "method" not in event:
+                if "error" in event:
+                    raise RuntimeError(
+                        f"Codex app-server turn/start failed: {event['error']}"
+                    )
+                continue
+            if event.get("id") is not None and method:
+                self._app_handle_server_request(event)
+                continue
+            if method in {"item/started", "item/completed"}:
+                item = params.get("item") or {}
+                raw_event = _app_raw_event(method, item, time.time())
+                if raw_event is not None:
+                    out.write(
+                        json.dumps(raw_event, ensure_ascii=False) + "\n"
+                    )
+                    out.flush()
+                if (
+                    review
+                    and method == "item/completed"
+                    and item.get("type") == "agentMessage"
+                ):
+                    text = item.get("text")
+                    if isinstance(text, str) and text.strip():
+                        self._review_text = text
+                continue
+            if method == "turn/completed":
+                turn = params.get("turn")
+                return dict(turn) if isinstance(turn, Mapping) else {}
+
+    def _snapshot_nav_session(self, run_dir: Path) -> Path | None:
+        if self._app_codex_home is None:
+            return None
+        latest = _latest_session_dump(self._app_codex_home)
+        if latest is None:
+            return None
+        target = Path(run_dir) / ".codex_session.nav.jsonl"
+        shutil.copy2(latest, target)
+        self._nav_session_path = target
+        return target
+
+    def _start_app_server(
+        self,
+        *,
+        run_dir: Path,
+        project_dir: Path,
+        codex_home: Path,
+        agent_cfg: Mapping[str, Any],
+        model: str | None,
+        sandbox: Any,
+        approval: Any,
+        env: Mapping[str, str],
+        extra_args: Any,
+        provider_overrides: List[str],
+        direct_overrides: List[str],
+        timeout_s: int,
+    ) -> None:
+        base = str(agent_cfg.get("command") or "codex")
+        app_command = [base, "app-server", *_app_server_extra_args(extra_args)]
+        app_command.extend(provider_overrides)
+        app_command.extend(direct_overrides)
+        if bool(agent_cfg.get("skip_git_repo_check", True)):
+            app_command.extend(["-c", "skip_git_repo_check=true"])
+        self._app_command = app_command
+        self._app_timeout = timeout_s
+        self._app_buffer = b""
+        self._app_next_id = 0
+        self._app_codex_home = codex_home
+        self._app_run_dir = Path(run_dir)
+        self._app_stderr = (Path(run_dir) / "stderr.log").open(
+            "w", encoding="utf-8"
+        )
+        self._app_process = subprocess.Popen(
+            app_command,
+            cwd=str(project_dir),
+            env=dict(env),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._app_stderr,
+            bufsize=0,
+        )
+        deadline = time.monotonic() + timeout_s
+        self._app_request(
+            "initialize",
+            {"clientInfo": {"name": "supernav", "version": "1.0"}},
+            deadline,
+        )
+        self._app_send({"method": "initialized", "params": {}})
+        thread_params: Dict[str, Any] = {
+            "cwd": str(project_dir),
+            "approvalPolicy": str(approval or "never"),
+        }
+        if model:
+            thread_params["model"] = model
+        if sandbox:
+            thread_params["sandbox"] = str(sandbox)
+        thread_result = self._app_request(
+            "thread/start", thread_params, deadline
+        )
+        self._app_thread = _thread_id_from_start_result(thread_result)
+        if not self._app_thread:
+            raise RuntimeError(
+                f"Codex app-server thread/start returned no thread id: {thread_result}"
+            )
+
+    def _stop_app_process(self) -> None:
+        process = self._app_process
+        if process is None:
+            return
+        try:
+            if process.stdin is not None:
+                process.stdin.close()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        finally:
+            try:
+                if self._app_stderr is not None:
+                    self._app_stderr.close()
+            except OSError:
+                pass
+            self._app_process = None
+            self._app_stderr = None
+
+    def _run_app_server(
+        self,
+        *,
+        prompt: str,
+        run_dir: Path,
+        project_dir: Path,
+        codex_home: Path,
+        agent_cfg: Mapping[str, Any],
+        model: str | None,
+        sandbox: Any,
+        approval: Any,
+        env: Mapping[str, str],
+        extra_args: Any,
+        provider_overrides: List[str],
+        direct_overrides: List[str],
+        timeout_s: int,
+        raw_path: Path,
+        stderr_path: Path,
+    ) -> AgentResult:
+        try:
+            self._start_app_server(
+                run_dir=run_dir,
+                project_dir=project_dir,
+                codex_home=codex_home,
+                agent_cfg=agent_cfg,
+                model=model,
+                sandbox=sandbox,
+                approval=approval,
+                env=env,
+                extra_args=extra_args,
+                provider_overrides=provider_overrides,
+                direct_overrides=direct_overrides,
+                timeout_s=timeout_s,
+            )
+            start = time.monotonic()
+            with raw_path.open("w", encoding="utf-8") as out:
+                out.write(
+                    json.dumps(
+                        {"type": "thread.started", "thread_id": self._app_thread},
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                out.flush()
+                turn = self._app_turn(prompt, out, timeout_s, review=False)
+            duration_s = time.monotonic() - start
+            nav_session = self._snapshot_nav_session(run_dir)
+            status = str(turn.get("status") or "")
+            error = turn.get("error")
+            if status == "completed":
+                if nav_session is not None:
+                    validate_direct_mcp_session(nav_session)
+                return AgentResult(
+                    0,
+                    duration_s,
+                    self._app_command,
+                    raw_path,
+                    stderr_path,
+                    session_id=self._app_thread,
+                    export_path=raw_path,
+                )
+            return AgentResult(
+                1,
+                duration_s,
+                self._app_command,
+                raw_path,
+                stderr_path,
+                session_id=self._app_thread,
+                export_path=raw_path,
+                error=None if error is None else json.dumps(error, ensure_ascii=False),
+            )
+        except BaseException:
+            self._stop_app_process()
+            raise
+
+    def review(
+        self,
+        *,
+        prompt: str,
+        run_dir: Path,
+        timeout_s: int,
+        project_dir: Path | None = None,
+    ) -> int:
+        """Run the review turn on the navigation thread and save ``review.md``."""
+        del project_dir
+        if self._app_process is None:
+            raise RuntimeError("Codex app-server session is not running")
+        with (Path(run_dir) / "review-raw.jsonl").open(
+            "w", encoding="utf-8"
+        ) as out:
+            turn = self._app_turn(prompt, out, timeout_s, review=True)
+        text = self._review_text
+        (Path(run_dir) / "review.md").write_text(
+            text if text.endswith("\n") or not text else text + "\n",
+            encoding="utf-8",
+        )
+        return 0 if str(turn.get("status") or "") == "completed" else 1
+
+    def close_review_session(self) -> None:
+        """Terminate the app-server and export the complete thread history."""
+        if self._app_process is None:
+            return
+        codex_home = self._app_codex_home
+        run_dir = self._app_run_dir
+        self._stop_app_process()
+        if codex_home is not None and run_dir is not None:
+            latest = _latest_session_dump(codex_home)
+            if latest is not None:
+                shutil.copy2(latest, Path(run_dir) / "codex_session.jsonl")
 
     def prepare_project(
         self,
@@ -739,22 +1280,35 @@ class CodexAgent:
         env = dict(os.environ)
         env["CODEX_HOME"] = str(codex_home)
         env.update(getattr(self, "_benchmark_process_environment", {}))
-        _validate_provider_environment(
-            getattr(
-                self,
-                "_provider",
-                _codex_provider_metadata(_codex_provider_mode(agent_cfg), agent_cfg),
-            ),
-            env,
+        provider = getattr(
+            self,
+            "_provider",
+            _codex_provider_metadata(_codex_provider_mode(agent_cfg), agent_cfg),
         )
-        command.extend(
-            direct_mcp_overrides(
-                command[0], project_dir, env, selected_model,
-                _provider_cli_overrides(
-                    getattr(self, "_provider", _codex_provider_metadata(_codex_provider_mode(agent_cfg), agent_cfg))
-                ),
+        _validate_provider_environment(provider, env)
+        provider_overrides = _provider_cli_overrides(provider)
+        direct_overrides = direct_mcp_overrides(
+            command[0], project_dir, env, selected_model, provider_overrides,
+        )
+        if agent_cfg.get("_post_episode_review"):
+            return self._run_app_server(
+                prompt=prompt,
+                run_dir=run_dir,
+                project_dir=project_dir,
+                codex_home=codex_home,
+                agent_cfg=agent_cfg,
+                model=selected_model,
+                sandbox=sandbox,
+                approval=approval,
+                env=env,
+                extra_args=extra_args,
+                provider_overrides=provider_overrides,
+                direct_overrides=direct_overrides,
+                timeout_s=timeout_s,
+                raw_path=raw_path,
+                stderr_path=stderr_path,
             )
-        )
+        command.extend(direct_overrides)
         command.append(prompt)
         start = time.monotonic()
         with (
@@ -791,11 +1345,20 @@ class CodexAgent:
 
     def parse(self, raw_path: str | Path, out_path: str | Path) -> List[Dict[str, Any]]:
         raw = Path(raw_path)
-        session_path = raw.with_name("codex_session.jsonl")
+        timing_path: Path | None = None
+        if self._nav_session_path is not None and self._nav_session_path.is_file():
+            # Navigation-only snapshot. The full codex_session.jsonl is exported
+            # after the review turn, so it must not drive navigation timing.
+            timing_path = self._nav_session_path
+        elif self._app_process is not None and self._app_codex_home is not None:
+            timing_path = _latest_session_dump(self._app_codex_home)
+        if timing_path is None:
+            candidate = raw.with_name("codex_session.jsonl")
+            timing_path = candidate if candidate.is_file() else None
         return canonicalize_codex(
             raw,
             out_path,
-            timing_path=session_path if session_path.is_file() else None,
+            timing_path=timing_path if timing_path and timing_path.is_file() else None,
         )
 
 
@@ -1012,20 +1575,29 @@ def _experiment_provider(agent_cfg: Mapping[str, Any]) -> Dict[str, Any]:
         raw = os.environ.get(env_name, "").strip()
         if raw:
             provider[key] = int(raw)
+    model_catalog_json = str(configured.get("model_catalog_json") or "").strip()
+    if model_catalog_json:
+        provider["model_catalog_json"] = model_catalog_json
     return provider
 
 
 def _experiment_provider_config(provider: Mapping[str, Any]) -> str:
-    lines = [
-        f"model_provider = {_toml_value(provider['id'])}",
-        "",
-        f"[model_providers.{_toml_value(provider['id'])}]",
-        f"name = {_toml_value(provider['name'])}",
-        f"base_url = {_toml_value(provider['base_url'])}",
-        f"wire_api = {_toml_value(provider['wire_api'])}",
-        f"env_key = {_toml_value(provider['env_key'])}",
-        "requires_openai_auth = false",
-    ]
+    lines = [f"model_provider = {_toml_value(provider['id'])}"]
+    if provider.get("model_catalog_json"):
+        lines.append(
+            f"model_catalog_json = {_toml_value(provider['model_catalog_json'])}"
+        )
+    lines.extend(
+        [
+            "",
+            f"[model_providers.{_toml_value(provider['id'])}]",
+            f"name = {_toml_value(provider['name'])}",
+            f"base_url = {_toml_value(provider['base_url'])}",
+            f"wire_api = {_toml_value(provider['wire_api'])}",
+            f"env_key = {_toml_value(provider['env_key'])}",
+            "requires_openai_auth = false",
+        ]
+    )
     for key in ("request_max_retries", "stream_max_retries"):
         if key in provider:
             lines.append(f"{key} = {_toml_value(provider[key])}")
@@ -1053,12 +1625,21 @@ def _provider_cli_overrides(provider: Mapping[str, Any]) -> List[str]:
             "}",
         ]
     )
-    return [
+    overrides = [
         "-c",
         f"model_provider={_toml_value(provider_id)}",
         "-c",
         f"model_providers.{provider_id}={provider_value}",
     ]
+    if provider.get("model_catalog_json"):
+        overrides.extend(
+            [
+                "-c",
+                "model_catalog_json="
+                + _toml_value(provider["model_catalog_json"]),
+            ]
+        )
+    return overrides
 
 
 def _validate_provider_environment(

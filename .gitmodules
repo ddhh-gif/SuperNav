@@ -6,4 +6,4 @@
 	url = https://github.com/dimensionalOS/dimos.git
 [submodule "SuperNav_v1_5/third_party/cartographer"]
 	path = SuperNav_v1_5/third_party/cartographer
-	url = https://github.com/cartographer-project/cartographer.git
+	url = https://github.com/ddhh-gif/super.git

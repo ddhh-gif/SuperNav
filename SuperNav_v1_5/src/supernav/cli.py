@@ -138,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         ("timing", "supernav.runtime.timing_summary", "Summarize execution timing."),
         ("grounding-check", "supernav.evaluation.grounding", "Evaluate visual grounding."),
         ("image-prune-proxy", "supernav.runtime.image_prune_proxy", "Start the image context proxy."),
+        ("official-summary", "supernav.evaluation.official", "Compute official OVON SR/SPL from run metrics."),
     ):
         commands[name] = (partial(_module_main, module), description)
     parser = argparse.ArgumentParser(

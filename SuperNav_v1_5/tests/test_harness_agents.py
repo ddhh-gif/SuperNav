@@ -12,7 +12,11 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 from supernav.runtime.agents import get_agent_backend, mcp_env, selected_agent_config
-from supernav.runtime.codex_agent import CodexAgent, CodexAgentProfile
+from supernav.runtime.codex_agent import (
+    CodexAgent,
+    CodexAgentProfile,
+    _provider_cli_overrides,
+)
 from supernav.runtime.opencode_agent import OpenCodeAgent
 from supernav.runtime.codex_agent import canonicalize_codex
 from supernav.runtime.streams import session_id_from_events
@@ -932,6 +936,55 @@ def test_codex_explicit_experiment_provider_without_user_auth(
     for path in project_dir.rglob("*"):
         if path.is_file():
             assert b"experiment-secret-must-not-be-persisted" not in path.read_bytes()
+
+
+def test_codex_experiment_provider_emits_model_catalog_json(
+    tmp_path: Path,
+    experiment_provider_env,
+) -> None:
+    source_home = tmp_path / "source_codex_home"
+    source_home.mkdir()
+    catalog = "/root/.codex/models.json"
+    provider = dict(_test_provider(), model_catalog_json=catalog)
+    old_codex_home = os.environ.get("CODEX_HOME")
+    os.environ["CODEX_HOME"] = str(source_home)
+    try:
+        agent = CodexAgent()
+        project_dir = agent.prepare_project(
+            run_dir=tmp_path / "run",
+            workspace_root=REPO_ROOT,
+            config={
+                "environment": {"backend": "habitat"},
+                "prompts_dir": str(REPO_ROOT / "configs/benchmarks/main/prompts"),
+                "mcp": {"transport": "stdio"},
+                "bridge": {"host": "127.0.0.1", "port": 18911},
+            },
+            arm_cfg={"tool_whitelist": []},
+            agent_cfg={"provider_mode": "experiment", "provider": provider},
+            model_cfg={"name": "deepseek-flash"},
+        )
+    finally:
+        if old_codex_home is None:
+            os.environ.pop("CODEX_HOME", None)
+        else:
+            os.environ["CODEX_HOME"] = old_codex_home
+
+    config_text = (project_dir / ".codex_home" / "config.toml").read_text(
+        encoding="utf-8"
+    )
+    root_key = f'model_catalog_json = "{catalog}"'
+    assert root_key in config_text
+    assert config_text.index('model_provider = "test_provider"') < config_text.index(
+        root_key
+    )
+    assert config_text.index(root_key) < config_text.index(
+        '[model_providers."test_provider"]'
+    )
+
+    assert agent._provider["model_catalog_json"] == catalog
+    overrides = _provider_cli_overrides(agent._provider)
+    assert "-c" in overrides
+    assert f'model_catalog_json="{catalog}"' in overrides
 
 
 @pytest.mark.parametrize("base_url", [None, " \t "])

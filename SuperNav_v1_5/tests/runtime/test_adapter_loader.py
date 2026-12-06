@@ -157,3 +157,45 @@ def test_source_selection_rejects_already_imported_different_sdk(monkeypatch, tm
     with pytest.raises(RuntimeError, match="fresh process"):
         _import_sdk_package(tmp_path / "public")
     assert sys.modules["habitat_sim"] is existing
+
+
+class _FakeExtFinder:
+    def __init__(self, ext_dir: Path) -> None:
+        self.submodule_search_locations = {"habitat_sim._ext": {str(ext_dir)}}
+
+
+def test_native_ext_prefers_root_with_compiled_binding(monkeypatch, tmp_path):
+    from supernav.backends.habitat.loader import _import_sdk_package
+
+    package = tmp_path / "source" / "habitat_sim"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "_ext").mkdir()  # empty source-tree namespace
+
+    installed_ext = tmp_path / "installed" / "habitat_sim" / "_ext"
+    installed_ext.mkdir(parents=True)
+    (installed_ext / "habitat_sim_bindings.so").write_bytes(b"")
+
+    finder = _FakeExtFinder(installed_ext)
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+
+    sentinel = object()
+    previous = {
+        name: sys.modules.get(name, sentinel)
+        for name in ("habitat_sim", "habitat_sim._ext")
+    }
+    sys.modules["habitat_sim"] = None
+    try:
+        _import_sdk_package(package)
+        native = sys.modules["habitat_sim"]._ext
+        search_locations = [Path(location) for location in native.__path__]
+        assert search_locations[0].resolve() == installed_ext.resolve()
+        assert package.joinpath("_ext").resolve() in {
+            path.resolve() for path in search_locations
+        }
+    finally:
+        for name, value in previous.items():
+            if value is sentinel:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = value

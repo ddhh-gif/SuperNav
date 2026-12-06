@@ -207,7 +207,7 @@ def main() -> int:
                 if (arm_root / run_id).exists() and not args.overwrite:
                     print(f"[skip] {run_id}: already exists")
                     continue
-                print(f"\n========== [{idx}/{total}] {run_id} ==========")
+                print(f"\n========== [{idx}/{total}] {run_id} ==========", flush=True)
                 ns = argparse.Namespace(
                     config=args.config,
                     backend=backend.name,
@@ -235,6 +235,7 @@ def main() -> int:
                 )
                 try:
                     result = run_one(ns)
+                    print(f"[result] task={task_id} run_dir={result.get('run_dir')} outcome={result.get('metrics', {}).get('formal_task_outcome')} returncode={result.get('metrics', {}).get('returncode')}", flush=True)
                     if not args.dry_run and result.get("metrics", {}).get("returncode", 0) != 0:
                         failures += 1
                 except BridgeStartupError:
@@ -249,6 +250,13 @@ def main() -> int:
                     # partial run dir is skipped on rerun until cleaned up.
                     print(f"[error] {run_id}: episode raised; continuing sweep")
                     traceback.print_exc()
+    try:
+        from supernav.evaluation.official import aggregate_official, write_official_summary
+        _official = aggregate_official(out_root, cfg)
+        write_official_summary(_official, out_root)
+        print(f"[official] {json.dumps(_official.get('protocols'), ensure_ascii=False)}", flush=True)
+    except Exception as exc:
+        print(f"[official] summary failed: {exc}", flush=True)
     return 1 if failures else 0
 
 

@@ -110,6 +110,18 @@ def _disable_editable_rebuilds() -> None:
                 finder.rebuild_flag = False
 
 
+def _ext_has_compiled_binding(root: str) -> bool:
+    """Return True when ``root/_ext`` contains a compiled extension module."""
+    ext_dir = Path(root) / "_ext"
+    try:
+        return any(
+            entry.is_file() and entry.suffix in {".so", ".pyd"}
+            for entry in ext_dir.iterdir()
+        )
+    except OSError:
+        return False
+
+
 def _import_sdk_package(package_dir: Path) -> None:
     """Load only the SDK package, without exposing checkout application packages."""
     package_dir = package_dir.resolve()
@@ -146,14 +158,20 @@ def _import_sdk_package(package_dir: Path) -> None:
                     str(Path(path).parent)
                     for path in locations.get("habitat_sim._ext", ())
                 )
-        try:
-            distribution = importlib.metadata.distribution("habitat_sim")
-        except importlib.metadata.PackageNotFoundError:
-            pass
-        else:
+        for distribution_name in ("habitat_gs", "habitat_sim"):
+            try:
+                distribution = importlib.metadata.distribution(distribution_name)
+            except importlib.metadata.PackageNotFoundError:
+                continue
             native_roots.append(str(distribution.locate_file("habitat_sim")))
+            break
+        # A source checkout may ship an empty ``_ext`` directory. Prefer roots
+        # whose ``_ext`` actually contains the compiled bindings so that an empty
+        # namespace directory cannot shadow the installed extension.
+        native_roots = list(dict.fromkeys(native_roots))
+        native_roots.sort(key=lambda root: not _ext_has_compiled_binding(root))
         native_spec = importlib.machinery.PathFinder.find_spec(
-            "habitat_sim._ext", list(dict.fromkeys(native_roots))
+            "habitat_sim._ext", native_roots
         )
         if native_spec is not None:
             native = importlib.util.module_from_spec(native_spec)

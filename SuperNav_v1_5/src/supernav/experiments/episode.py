@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
@@ -151,6 +152,63 @@ def run_one(
         raise
 
 
+def _review_prompt(instruction: str, metrics: Mapping[str, Any]) -> str:
+    success = metrics.get("success")
+    metrics_text = json.dumps(metrics, ensure_ascii=False, indent=2, default=str)
+    return (
+        "本轮导航已结束，以下是本轮评测结果：\n\n"
+        f"任务：{instruction}\n"
+        f"成功：{json.dumps(success, ensure_ascii=False)}\n"
+        f"评测指标：\n{metrics_text}\n\n"
+        "请结合你刚才执行本轮导航时的观察、工具调用和决策过程进行复盘：\n\n"
+        "1. 你采取了什么路线和关键决策？\n"
+        "2. 哪些观察或操作有效？遇到了哪些问题？\n"
+        "3. 结合评测结果，分析成功或失败的原因。区分你实际观察到的事实和你的推测。\n"
+        "4. 如果重新执行同一个任务，你会如何改进？\n\n"
+        "只总结本轮经验，不要继续调用导航工具，也不要修改文件。\n"
+    )
+
+
+
+def _cleanup_success_visuals(cfg: Mapping[str, Any], root: Path, metrics: Mapping[str, Any]) -> None:
+    """Delete the per-session image dir for a successful episode.
+
+    Only ``<visuals_root>/<session_id>/`` (the per-step images) is removed.
+    metrics/command/raw/session transcripts/trajectory and SLAM data are kept.
+    Failures keep their visuals for analysis.
+    """
+    if metrics.get("success") is not True:
+        return
+    session_id = metrics.get("session_id")
+    configured = cfg.get("visuals_root") if isinstance(cfg, Mapping) else None
+    if not session_id or not configured:
+        return
+    visuals_root = resolve_path(configured, base=root)
+    if visuals_root is None:
+        return
+    visuals_root = Path(visuals_root)
+    if "/data/runs/" not in visuals_root.as_posix():
+        return
+    target = visuals_root / str(session_id)
+    if not target.is_dir():
+        return
+    freed = 0
+    try:
+        for child in target.rglob("*"):
+            if child.is_file():
+                try:
+                    freed += child.stat().st_size
+                except OSError:
+                    pass
+        shutil.rmtree(target)
+        print(
+            f"[cleanup] removed success visuals {session_id} "
+            f"({freed / 1e6:.1f} MB) at {target}",
+            flush=True,
+        )
+    except OSError as exc:
+        print(f"[cleanup] failed to remove {target}: {exc}", flush=True)
+
 def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id, session):
     agent_name, agent_cfg, model_cfg = selected_agent_config(cfg)
     model_override = _arg_value(args, "model", None)
@@ -163,6 +221,8 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
             raise ValueError("--codex-provider requires a Codex agent backend")
         agent_cfg = dict(agent_cfg)
         agent_cfg["provider_mode"] = str(provider_override)
+    review_cfg = cfg.get("post_episode_review") or {}
+    agent_cfg["_post_episode_review"] = bool(review_cfg.get("enabled", True))
     agent = get_agent_backend(agent_name)
     arm_cfg["_agent_backend"] = agent_name
     task_id, scene, scene_cfg = task.task_id, task.scene, task.scene_config
@@ -408,52 +468,110 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
         write_json(run_dir / "run.json", run_payload)
     save_command(run_dir, result)
     canonical_path = run_dir / "canonical.jsonl"
-    events = agent.parse(result.raw_path, canonical_path)
-    metrics = backend.collect(config=cfg, root=root, run_dir=run_dir, task=task, args=args,
-                              result=result, events=events, session=session)
-    session_id = metrics.get("session_id")
-    metrics.update(
-        {
-            "run_id": run_id,
-            "backend": backend.name,
-            "task_id": task_id,
-            "scene": scene,
-            "scene_dataset_config_file": str(scene_cfg or scene_cfg_value or ""),
-            "spawn": spawn,
-            "sensor_height": spawn.get("sensor_height"),
-            "goal": goal,
-            "targets": row_metadata.get("targets"),
-            "ordered": row_metadata.get("ordered"),
-            "ground_truth": ground_truth,
-            "agent": agent.name,
-            "model": model_cfg,
-            "model_provider": run_payload.get("model_provider"),
-            "returncode": result.returncode,
-            "process_completed": result.returncode == 0,
-            "duration_s": round(result.duration_s, 3),
-            "session_id": session_id,
-        }
-    )
-    if str(cfg.get("benchmark_profile") or "") == "global_task":
-        metrics["success"] = bool(
-            metrics.get("success") and metrics["process_completed"]
+    close_review_session = getattr(agent, "close_review_session", None)
+    try:
+        events = agent.parse(result.raw_path, canonical_path)
+        metrics = backend.collect(config=cfg, root=root, run_dir=run_dir, task=task, args=args,
+                                  result=result, events=events, session=session)
+        session_id = metrics.get("session_id")
+        metrics.update(
+            {
+                "run_id": run_id,
+                "backend": backend.name,
+                "task_id": task_id,
+                "scene": scene,
+                "scene_dataset_config_file": str(scene_cfg or scene_cfg_value or ""),
+                "spawn": spawn,
+                "sensor_height": spawn.get("sensor_height"),
+                "goal": goal,
+                "targets": row_metadata.get("targets"),
+                "ordered": row_metadata.get("ordered"),
+                "ground_truth": ground_truth,
+                "agent": agent.name,
+                "model": model_cfg,
+                "model_provider": run_payload.get("model_provider"),
+                "returncode": result.returncode,
+                "process_completed": result.returncode == 0,
+                "duration_s": round(result.duration_s, 3),
+                "session_id": session_id,
+            }
         )
-        metrics["success_semantics"] = (
-            "returncode_zero_and_session_closed_and_structured_achieved"
+        if str(cfg.get("benchmark_profile") or "") == "global_task":
+            metrics["success"] = bool(
+                metrics.get("success") and metrics["process_completed"]
+            )
+            metrics["success_semantics"] = (
+                "returncode_zero_and_session_closed_and_structured_achieved"
+            )
+        if result.timed_out:
+            metrics.update(terminal_status="timeout", timed_out=True, error=result.error)
+            # Unscored backends retain success=None. A completed process is still
+            # required for a positive engineering completion claim elsewhere.
+            if metrics.get("success") is not None:
+                metrics["success"] = False
+        result.session_id = session_id
+        save_command(run_dir, result)
+        review_requested = (
+            agent_name == "codex"
+            and bool(agent_cfg.get("_post_episode_review"))
+            and not result.timed_out
+            and callable(getattr(agent, "review", None))
         )
-    if result.timed_out:
-        metrics.update(terminal_status="timeout", timed_out=True, error=result.error)
-        # Unscored backends retain success=None. A completed process is still
-        # required for a positive engineering completion claim elsewhere.
-        if metrics.get("success") is not None:
-            metrics["success"] = False
-    result.session_id = session_id
-    save_command(run_dir, result)
-    write_json(run_dir / "metrics.json", metrics)
-    metrics.update(backend.replay(run_dir, cfg, root))
-    write_json(run_dir / "metrics.json", metrics)
-    timing_artifacts = generate_timing_summary_artifacts(run_dir)
-    append_jsonl(out_root / "results.jsonl", metrics)
+        if review_requested:
+            review_prompt = _review_prompt(task.instruction, metrics)
+            (run_dir / "review-prompt.txt").write_text(
+                review_prompt, encoding="utf-8"
+            )
+            try:
+                review_returncode = agent.review(
+                    prompt=review_prompt,
+                    run_dir=run_dir,
+                    project_dir=project_dir,
+                    timeout_s=int(review_cfg.get("timeout_s", 300)),
+                )
+            except Exception as exc:  # review must not fail the episode
+                write_json(
+                    run_dir / "review-error.json",
+                    {"task_id": task_id, "error": f"{type(exc).__name__}: {exc}"},
+                )
+                print(f"[review] task={task_id} error={exc}", flush=True)
+            else:
+                write_json(
+                    run_dir / "review-status.json",
+                    {"task_id": task_id, "returncode": review_returncode},
+                )
+                print(
+                    f"[review] task={task_id} returncode={review_returncode} "
+                    f"path={run_dir / 'review.md'}",
+                    flush=True,
+                )
+            if callable(close_review_session):
+                close_review_session()
+        write_json(run_dir / "metrics.json", metrics)
+        metrics.update(backend.replay(run_dir, cfg, root))
+        write_json(run_dir / "metrics.json", metrics)
+        try:
+            from supernav.evaluation.official import official_enabled, score_episode_into_metrics
+            if official_enabled(cfg):
+                if score_episode_into_metrics(cfg, root, run_dir, metrics):
+                    write_json(run_dir / "metrics.json", metrics)
+        except Exception as exc:  # official scoring must never fail the episode
+            metrics["official_error"] = f"{type(exc).__name__}: {exc}"
+            try:
+                write_json(run_dir / "metrics.json", metrics)
+            except Exception:
+                pass
+        try:
+            _cleanup_success_visuals(cfg, root, metrics)
+        except Exception as exc:  # cleanup must never fail the episode
+            print(f"[cleanup] skipped: {exc}", flush=True)
+        timing_artifacts = generate_timing_summary_artifacts(
+            run_dir, session_path=getattr(agent, "_nav_session_path", None)
+        )
+        append_jsonl(out_root / "results.jsonl", metrics)
+    finally:
+        if callable(close_review_session):
+            close_review_session()
     result_payload = {"run_id": run_id, "run_dir": str(run_dir), "metrics": metrics}
     manifest_path = run_dir / "manifest.json"
     result_payload["manifest"] = str(manifest_path) if manifest_path.is_file() else None
