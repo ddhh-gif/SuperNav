@@ -171,13 +171,18 @@ def _review_prompt(instruction: str, metrics: Mapping[str, Any]) -> str:
 
 
 def _cleanup_success_visuals(cfg: Mapping[str, Any], root: Path, metrics: Mapping[str, Any]) -> None:
-    """Delete the per-session image dir for a successful episode.
+    """Delete the per-session image dir when official OVON 0.25 m SR succeeds.
 
     Only ``<visuals_root>/<session_id>/`` (the per-step images) is removed.
     metrics/command/raw/session transcripts/trajectory and SLAM data are kept.
-    Failures keep their visuals for analysis.
+    Non-successes, including episodes without official scoring, keep their visuals.
     """
-    if metrics.get("success") is not True:
+    official = metrics.get("official")
+    if not (
+        isinstance(official, dict)
+        and isinstance(official.get("025m"), dict)
+        and official["025m"].get("success") is True
+    ):
         return
     session_id = metrics.get("session_id")
     configured = cfg.get("visuals_root") if isinstance(cfg, Mapping) else None
