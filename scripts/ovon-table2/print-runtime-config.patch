@@ -1,0 +1,35 @@
+--- a/run.sh
++++ b/run.sh
+@@ -20,13 +20,23 @@
+ cd "$workspace"
+ python="$SUPERNAV_HABITAT_PYTHON"
+ config="$output_root/experiment.json"
++export PRUNE_UPSTREAM="${PRUNE_UPSTREAM:-https://chatgpt.com/backend-api/codex}"
++export HAB_BENCH_RELAY_BASE_URL="${HAB_BENCH_RELAY_BASE_URL:-http://127.0.0.1:8997/v1}"
++print_only=false
++if [ "${1:-}" = --print-config ]; then
++  shift
++  print_only=true
++fi
++"$python" "$workspace/scripts/ovon-table2/print-run-config.py" "$config" \
++  --bridge-port 19045 "$@" | tee -a "$output_root/runtime-config.log"
++if [ "$print_only" = true ]; then exit; fi
+ if ss -H -ltn 'sport = :8997' | grep -q .; then
+   echo "Port 8997 is already in use" >&2
+   exit 1
+ fi
+ setsid nohup "$python" "$run_root/prune-table2.py" \
+   --listen-host 127.0.0.1 --listen-port 8997 \
+-  --upstream "${PRUNE_UPSTREAM:-https://chatgpt.com/backend-api/codex}" \
++  --upstream "$PRUNE_UPSTREAM" \
+   </dev/null >>"$output_root/prune-table2.log" 2>&1 &
+ proxy_pid=$!
+ printf '%s\n' "$proxy_pid" >"$output_root/prune-table2.pid"
+@@ -42,7 +52,6 @@
+   echo "Image proxy did not start. See $output_root/prune-table2.log" >&2
+   exit 1
+ fi
+-export HAB_BENCH_RELAY_BASE_URL="${HAB_BENCH_RELAY_BASE_URL:-http://127.0.0.1:8997/v1}"
+ if [ "$#" -gt 0 ]; then
+   "$python" -m supernav run --config "$config" --arms default --reps 1 \
+     --bridge-port 19045 --run-tag "$name" --sweep-id "$name" "$@"
