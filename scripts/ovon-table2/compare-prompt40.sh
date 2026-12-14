@@ -4,13 +4,12 @@ workspace=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 inputs=$1
 before=$2
 output=$3
+resume=$4
 
 source /hdd6/yangyu/supernav-setup/activate-supernav15-server102-habitatgs033.sh
 export PYTHONPATH="$workspace/src" PYTHONUNBUFFERED=1
 export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0:/usr/lib/x86_64-linux-gnu/libEGL.so.1
-export SUPERNAV_TABLE2_RUN_DIR="$output"
 export PRUNE_UPSTREAM=https://api-slb.micuapi.ai/v1
-export HAB_BENCH_RELAY_BASE_URL="http://127.0.0.1:$PRUNE_PORT/v1"
 export SUPERNAV_HM3D_SCENES_ROOT
 SUPERNAV_HM3D_SCENES_ROOT=$(cat "$inputs/official-scenes-root.txt")
 export HAB_DEFAULT_AGENT_NAVMESH=0
@@ -22,39 +21,7 @@ cd "$workspace"
 
 git log -1 --format='%H %s' > "$output/git-state.txt"
 git status --short --branch >> "$output/git-state.txt"
-"$python" - "$before" "$output" <<'PY'
-import json
-import os
-import sys
-from itertools import islice
-from pathlib import Path
-
-before, output = map(Path, sys.argv[1:])
-with (before / 'episodes/results.jsonl').open() as file:
-    cohort = [json.loads(line) for line in islice(file, 40)]
-task_ids = [row['task_id'] for row in cohort]
-if len(set(task_ids)) != 40:
-    raise SystemExit('Expected the first 40 completed episodes to have distinct task IDs')
-
-baseline = output / 'closeup-episodes'
-baseline.mkdir()
-for row in cohort:
-    episode = before / 'episodes' / row['run_id']
-    trajectory = before / 'visuals' / f"{row['session_id']}.trajectory.json"
-    if not (episode / 'metrics.json').is_file() or not trajectory.is_file():
-        raise SystemExit(f"Missing baseline episode data for {row['task_id']}")
-    (baseline / episode.name).symlink_to(episode, target_is_directory=True)
-
-(output / 'task-ids.txt').write_text('\n'.join(task_ids) + '\n')
-config = json.loads((before / 'experiment.json').read_text())
-config['mcp']['environment']['HAB_GPU_DEVICE_ID'] = os.environ['EVAL_GPU']
-config['output_dir'] = str(output / 'episodes')
-config['visuals_root'] = str(output / 'visuals')
-(output / 'experiment.json').write_text(json.dumps(config, indent=2) + '\n')
-PY
-
-"$python" -V
-bash "$inputs/run.sh" --task-ids "$(paste -sd, "$output/task-ids.txt")"
+"$python" "$workspace/scripts/ovon-table2/run-prompt-workers.py" "$inputs" "$before" "$output" "$resume"
 
 for threshold in 0.25 1.0; do
   "$python" -m supernav score-objectnav --mtu3d-replica --success-distance "$threshold" \
