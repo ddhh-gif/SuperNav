@@ -21,6 +21,8 @@ parser.add_argument("launch_config", type=Path)
 parser.add_argument("--config", dest="override_config", type=Path)
 parser.add_argument("--task-ids")
 parser.add_argument("--bridge-port", type=int, default=19045)
+parser.add_argument("--prune-port", type=int, default=8997)
+parser.add_argument("--skill-snapshot-root", type=Path)
 parser.add_argument("--output-dir")
 parser.add_argument("--reps", type=int, default=1)
 args, _ = parser.parse_known_args()
@@ -58,10 +60,12 @@ print(json.dumps({
     "responses_relay": public_url(os.environ.get("HAB_BENCH_RELAY_BASE_URL")),
     "relay_upstream": public_url(os.environ.get("PRUNE_UPSTREAM")),
     "skill_root": str(skill_root),
+    "skill_snapshot_root": str(args.skill_snapshot_root) if args.skill_snapshot_root else None,
     "skills": arm["skill_names"],
     "mcp_tools": arm["tool_whitelist"],
     "gpu": env.get("HAB_GPU_DEVICE_ID"),
     "bridge_port": args.bridge_port,
+    "prune_port": args.prune_port,
     "scene_dataset_config": config["scene_dataset_config_file"],
     "official_navmesh_root": os.environ.get("SUPERNAV_HM3D_SCENES_ROOT"),
     "rebuild_navmesh": env.get("HAB_DEFAULT_AGENT_NAVMESH") == "1",

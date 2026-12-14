@@ -1,0 +1,62 @@
+--- a/run.sh
++++ b/run.sh
+@@ -20,22 +20,26 @@
+ cd "$workspace"
+ python="$SUPERNAV_HABITAT_PYTHON"
+ config="$output_root/experiment.json"
++prune_port="${PRUNE_PORT:-8997}"
++bridge_port="${BRIDGE_PORT:-19045}"
+ export PRUNE_UPSTREAM="${PRUNE_UPSTREAM:-https://chatgpt.com/backend-api/codex}"
+-export HAB_BENCH_RELAY_BASE_URL="${HAB_BENCH_RELAY_BASE_URL:-http://127.0.0.1:8997/v1}"
++export HAB_BENCH_RELAY_BASE_URL="${HAB_BENCH_RELAY_BASE_URL:-http://127.0.0.1:$prune_port/v1}"
+ print_only=false
+ if [ "${1:-}" = --print-config ]; then
+   shift
+   print_only=true
+ fi
+ "$python" "$workspace/scripts/ovon-table2/print-run-config.py" "$config" \
+-  --bridge-port 19045 "$@" | tee -a "$output_root/runtime-config.log"
++  --bridge-port "$bridge_port" --prune-port "$prune_port" "$@" | tee -a "$output_root/runtime-config.log"
+ if [ "$print_only" = true ]; then exit; fi
+-if ss -H -ltn 'sport = :8997' | grep -q .; then
+-  echo "Port 8997 is already in use" >&2
+-  exit 1
+-fi
++for port in "$prune_port" "$bridge_port"; do
++  if ss -H -ltn "sport = :$port" | grep -q .; then
++    echo "Port $port is already in use" >&2
++    exit 1
++  fi
++done
+ setsid nohup "$python" "$run_root/prune-table2.py" \
+-  --listen-host 127.0.0.1 --listen-port 8997 \
++  --listen-host 127.0.0.1 --listen-port "$prune_port" \
+   --upstream "$PRUNE_UPSTREAM" \
+   </dev/null >>"$output_root/prune-table2.log" 2>&1 &
+ proxy_pid=$!
+@@ -44,21 +48,21 @@
+ trap 'exit 130' INT
+ trap 'exit 143' TERM
+ for _ in {1..30}; do
+-  if ss -H -ltn 'sport = :8997' | grep -q .; then break; fi
++  if ss -H -ltn "sport = :$prune_port" | grep -q .; then break; fi
+   kill -0 "$proxy_pid"
+   sleep 0.2
+ done
+-if ! ss -H -ltn 'sport = :8997' | grep -q .; then
++if ! ss -H -ltn "sport = :$prune_port" | grep -q .; then
+   echo "Image proxy did not start. See $output_root/prune-table2.log" >&2
+   exit 1
+ fi
+ if [ "$#" -gt 0 ]; then
+   "$python" -m supernav run --config "$config" --arms default --reps 1 \
+-    --bridge-port 19045 --run-tag "$name" --sweep-id "$name" "$@"
++    --bridge-port "$bridge_port" --run-tag "$name" --sweep-id "$name" "$@"
+   exit
+ fi
+ "$python" -m supernav run --config "$config" --arms default --reps 1 \
+-  --bridge-port 19045 --run-tag "$name" --sweep-id "$name"
++  --bridge-port "$bridge_port" --run-tag "$name" --sweep-id "$name"
+ for threshold in 0.25 1.0; do
+   "$python" -m supernav score-objectnav --mtu3d-replica --success-distance "$threshold" \
+     --runs-root "$output_root/episodes" --instructions "$run_root/instructions.json" \
