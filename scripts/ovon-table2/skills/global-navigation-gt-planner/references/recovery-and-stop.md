@@ -14,9 +14,11 @@ Read this file completely at the first stall and before any blocked close.
   uninspected room. Empty frontier only means no observed-but-unentered opening is
   noted; leave a terminal room and inspect the nearest multi-opening corridor and all
   image edges.
-- **NM-TERM-012 — Recover a readable view.** If an oblique or very close view
-  hides the features needed to identify the target, adjust the viewing angle first.
-  If the evidence is still unreadable, take one bounded move to a readable view.
+- **NM-TERM-012 — Standoff recovery before rejection.** If a hop result leaves the
+  target wall or feature filling the view, too close or too oblique to verify, first
+  regain a readable standoff with one bounded point move — for example a floor point
+  marked in the back or side view — then inspect again. Never judge, reject, or close
+  on a feature from an unreadable close-up; an unverified near miss is not a mismatch.
 
 ## Pre-close Audit
 

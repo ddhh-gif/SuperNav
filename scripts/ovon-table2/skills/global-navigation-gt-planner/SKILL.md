@@ -99,16 +99,39 @@ the fresh surround with NM-OBS-003.
 
 ## Stop Gates
 
-- **NM-TERM-001 — Achieved.** Approach the verified target as closely as the
-  visible, safe route permits. For the final approach, mark the target's body
-  or base with `hab_visual_point_navigate`. Take a clearly safe nearer position
-  whenever it advances the approach.
-
-  Prefer a tight close-up that shows only part of the target. Use the visible
-  features and scene context to verify the same instance in the returned
-  surround. If the remaining evidence is unreadable, apply NM-TERM-012.
-  When the target is verified and no clear, safe closer approach remains,
-  close promptly with `outcome="achieved"`.
+- **NM-TERM-001 — Achieved.** The episode scores success only when you stop
+  within 1.0 m of the target instance; a stop that "looks close" at 1.5–3 m
+  scores as a failure. MUST close achieved only after completing the final
+  approach procedure below — believing you are already close is not a
+  substitute for it:
+  1. From your current standoff, MUST spend one `hab_visual_point_navigate` hop
+     marked on the target itself — its body or its base, not the floor well
+     in front of it — even when you believe you are already within ~1 m. The
+     follower stops at a standoff point up to ~0.7 m from the marked surface,
+     and a hop that merely reached the target's room is not this hop.
+  2. Verify on the surround that hop returned: the target's base is cut by
+     the frame's bottom edge (you can no longer see the floor patch it stands
+     on, nor its whole underside) and its body dominates the view. For a
+     target on a raised surface, the surface's near edge under the target is
+     at or below the frame's bottom area and the target looms large; if you
+     can still see the target's entire base with floor or surface-front
+     visible in front of it, you are too far — MUST repeat step 1.
+  3. If the final-approach hop returns `navigation_blocked` or
+     `self_check_required` with the target directly in front of you, you are
+     already at touch distance: that result satisfies step 1 — run the frame
+     verification and close. If the hop overshoots into an unreadable
+     close-up, apply NM-TERM-012 standoff and re-verify.
+  The complete target, distinguishing attributes, required relations, and
+  matching context MUST all be verifiable from that final close-range
+  surround. Once that gate is met, close promptly — do not keep hunting for
+  an even better angle; over-searching after the gate is met risks losing
+  the target entirely. The first `outcome="achieved"` close returns
+  `achieved_close_audit_required` with a token: immediately retry with that
+  `close_audit_token` and an `arrival_confirmation` whose
+  `final_approach_done` / `target_base_cut` are true and
+  `estimated_distance_m` ≤ 1.0 — any tool call in between invalidates the
+  token, and confirmation values that admit the criteria are not met reject
+  the close, so keep approaching instead of closing early.
 - **NM-TERM-002 — Blocked.** MUST read the recovery reference and exhaust its bounded
   gate before blocked close. Before calling `hab_close_session(outcome="blocked")`,
   MUST write the blocked audit from the recovery reference with every clause true.
