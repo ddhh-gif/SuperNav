@@ -1,0 +1,12 @@
+--- a/skills/localnav-pointnav-gt-planner/SKILL.md
++++ b/skills/localnav-pointnav-gt-planner/SKILL.md
+@@ -32,8 +32,7 @@
+   snap is worse than ~0.75 m are rejected) → walk the best reachable candidate with
+   the follower, stopping within `goal_radius` (default 0.3 m) of the snapped point.
+   Consequences:
+-  - Marking the **target object itself** (its body or base) is the reliable final
+-    approach: the follower stops at the standoff point facing it.
++  - For the final approach, mark the **target object itself** (its body or base).
+   - Marking the **floor past a doorway threshold**, centred in the opening, is the
+     reliable way to cross it — the snap puts the goal inside the next room.
+   - Marking a wall or doorframe is fine as a proxy — the follower walks to the
