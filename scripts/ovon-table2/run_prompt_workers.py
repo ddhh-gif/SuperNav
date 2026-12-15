@@ -102,7 +102,7 @@ def run_workers(inputs, output, remaining, snapshot, config, reused=()):
     for worker, lane, shard in workers:
         status = worker.wait()
         print(f"{lane.name}: exit {status}")
-        if status != 0:
+        if not (lane / "episodes/results.jsonl").is_file():
             failed.append(lane.name)
             continue
         rows = completed(lane)
