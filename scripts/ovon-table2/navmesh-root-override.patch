@@ -1,0 +1,13 @@
+--- a/run.sh
++++ b/run.sh
+@@ -8,8 +8,8 @@
+ source /hdd6/yangyu/supernav-setup/activate-supernav15-server102-habitatgs033.sh
+ export PYTHONPATH="$workspace/src"
+ export SUPERNAV_HM3D_SCENES_ROOT
+-SUPERNAV_HM3D_SCENES_ROOT=$(cat "$run_root/official-scenes-root.txt")
+-export SUPERNAV_SCENE_DATASET_CONFIG="$run_root/scenes/val/hm3d_ovon_mtu3d120.scene_dataset_config.json"
++SUPERNAV_HM3D_SCENES_ROOT="${TABLE2_HM3D_SCENES_ROOT:-$(cat "$run_root/official-scenes-root.txt")}"
++export SUPERNAV_SCENE_DATASET_CONFIG="${TABLE2_SCENE_DATASET_CONFIG:-$run_root/scenes/val/hm3d_ovon_mtu3d120.scene_dataset_config.json}"
+ export HAB_DEFAULT_AGENT_NAVMESH=0
+ export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0:/usr/lib/x86_64-linux-gnu/libEGL.so.1
+ export HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 ALL_PROXY=http://127.0.0.1:7890

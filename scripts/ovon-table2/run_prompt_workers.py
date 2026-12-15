@@ -1,4 +1,4 @@
-"""Continue the same 40 OVON episodes across four independent workers."""
+"""Run OVON episodes across four independent workers."""
 
 import json
 import os
@@ -54,6 +54,14 @@ def main():
     if not (snapshot / "manifest.json").is_file():
         raise SystemExit(f"Missing original-prompt skill snapshot: {snapshot}")
     config = json.loads((resume / "experiment.json").read_text())
+    run_workers(inputs, output, remaining, snapshot, config, reused)
+
+
+def run_workers(inputs, output, remaining, snapshot, config, reused=()):
+    episodes = output / "episodes"
+    visuals = output / "visuals"
+    episodes.mkdir(exist_ok=True)
+    visuals.mkdir(exist_ok=True)
     workers = []
     assignments = {"reused": [row["task_id"] for row in reused], "workers": {}}
     gpu_ids = (7, 0, 4, 5)

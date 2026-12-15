@@ -67,7 +67,7 @@ print(json.dumps({
     "bridge_port": args.bridge_port,
     "prune_port": args.prune_port,
     "scene_dataset_config": config["scene_dataset_config_file"],
-    "official_navmesh_root": os.environ.get("SUPERNAV_HM3D_SCENES_ROOT"),
+    "navmesh_root": os.environ.get("SUPERNAV_HM3D_SCENES_ROOT"),
     "rebuild_navmesh": env.get("HAB_DEFAULT_AGENT_NAVMESH") == "1",
     "post_episode_review": config.get("post_episode_review", {}).get("enabled", False),
     "output_dir": args.output_dir or config["output_dir"],

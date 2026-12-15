@@ -21,7 +21,7 @@ cd "$workspace"
 
 git log -1 --format='%H %s' > "$output/git-state.txt"
 git status --short --branch >> "$output/git-state.txt"
-"$python" "$workspace/scripts/ovon-table2/run-prompt-workers.py" "$inputs" "$before" "$output" "$resume"
+"$python" "$workspace/scripts/ovon-table2/run_prompt_workers.py" "$inputs" "$before" "$output" "$resume"
 
 for threshold in 0.25 1.0; do
   "$python" -m supernav score-objectnav --mtu3d-replica --success-distance "$threshold" \
