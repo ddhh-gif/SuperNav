@@ -55,12 +55,13 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "supernav.methods.demand_driven" = ["*.md"]
+"supernav.runtime" = ["pi_episode.mjs"]
 "supernav.web" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/fonts/*.ttf", "static/fonts/*.txt"]
 
 [tool.setuptools.data-files]
 "share/supernav/configs/agents" = ["configs/agents/codex-benchmark.json", "configs/agents/codex-user.json"]
 "share/supernav/configs/backends" = ["configs/backends/ai2thor.json", "configs/backends/habitat.json"]
-"share/supernav/configs/experiments" = ["configs/experiments/habitat-geo-based-executor.json", "configs/experiments/habitat-geo-based-executor-responses.json", "configs/experiments/habitat-learned-executor.json", "configs/experiments/ai2thor-primitive.json"]
+"share/supernav/configs/experiments" = ["configs/experiments/habitat-geo-based-executor.json", "configs/experiments/habitat-geo-based-executor-pi.json", "configs/experiments/habitat-geo-based-executor-responses.json", "configs/experiments/habitat-learned-executor.json", "configs/experiments/ai2thor-primitive.json"]
 "share/supernav/." = ["LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "README.zh-CN.md"]
 "share/supernav/configs/benchmarks/global_task" = ["configs/benchmarks/global_task/README.md", "configs/benchmarks/global_task/README.zh-CN.md"]
 "share/supernav/configs/benchmarks/global_task/prompts" = ["configs/benchmarks/global_task/prompts/common.md", "configs/benchmarks/global_task/prompts/common_localnav.md", "configs/benchmarks/global_task/prompts/end.md", "configs/benchmarks/global_task/prompts/movement_localnav.md"]

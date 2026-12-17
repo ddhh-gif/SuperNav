@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from supernav.runtime.agents import (
+    API_NAVIGATION_AGENTS,
     get_agent_backend,
     mcp_env,
     run_agent,
@@ -136,12 +137,12 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
     skill_mode = str(arm_cfg.get("skill_mode") or "").strip().lower()
     if not skill_mode and arm_cfg.get("skill_file"):
         skill_mode = "prompt"
-    inline_skill = skill_mode == "native" and agent_name == "responses"
+    inline_skill = skill_mode == "native" and agent_name in API_NAVIGATION_AGENTS
     if inline_skill:
         runtime_cfg = cfg.get("skill_runtime") or {}
         source_root = resolve_asset_path(runtime_cfg.get("root"), base=root)
         if source_root is None:
-            raise ValueError("skill_runtime.root is required for the Responses navigation prompt")
+            raise ValueError("skill_runtime.root is required for the API navigation prompt")
         arm_cfg["_inline_skill_root"] = str(source_root)
         skill_summary = {"mode": "inline"}
     elif skill_mode == "native":

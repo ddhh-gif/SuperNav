@@ -33,6 +33,24 @@ def record(file, event_type, **fields):
     }, ensure_ascii=False) + "\n")
 
 
+async def request_response(client, base_url, body, capture, turn):
+    stem = capture / f"{turn:04d}"
+    stem.with_suffix(".request").write_bytes(body)
+    metadata = {
+        "seq": turn, "method": "POST", "path": "/v1/responses",
+        "time": datetime.now(timezone.utc).isoformat(), "complete": False,
+    }
+    try:
+        response = await client.post(
+            f"{base_url}/responses", content=body, headers={"Content-Type": "application/json"}
+        )
+        stem.with_suffix(".response").write_bytes(response.content)
+        metadata.update(status=response.status_code, complete=True)
+        return response
+    finally:
+        stem.with_suffix(".json").write_text(json.dumps(metadata), encoding="utf-8")
+
+
 class ResponsesAgent:
     name = "responses"
 
@@ -65,7 +83,7 @@ class ResponsesAgent:
             try:
                 asyncio.run(self._episode(prompt, run_dir, agent_cfg, model_cfg, timeout_s, events, errors))
             except TimeoutError:
-                error = f"Responses episode exceeded {timeout_s} seconds"
+                error = f"{self.name} episode exceeded {timeout_s} seconds"
                 timed_out = True
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
@@ -74,7 +92,7 @@ class ResponsesAgent:
         return AgentResult(
             returncode=124 if timed_out else int(error is not None),
             duration_s=time.monotonic() - started,
-            command=["responses"],
+            command=[self.name],
             raw_path=raw_path,
             stderr_path=stderr,
             export_path=run_dir / "capture",
@@ -133,7 +151,6 @@ class ResponsesAgent:
         turn = 0
         while True:
             turn += 1
-            stem = capture / f"{turn:04d}"
             body = json.dumps({
                 "model": model,
                 "input": history,
@@ -142,21 +159,9 @@ class ResponsesAgent:
                 "store": False,
                 "include": ["reasoning.encrypted_content"],
             }, ensure_ascii=False).encode("utf-8")
-            stem.with_suffix(".request").write_bytes(body)
-            metadata = {
-                "seq": turn, "method": "POST", "path": "/v1/responses",
-                "time": datetime.now(timezone.utc).isoformat(), "complete": False,
-            }
-            try:
-                result = await client.post(
-                    f"{base_url}/responses", content=body, headers={"Content-Type": "application/json"}
-                )
-                stem.with_suffix(".response").write_bytes(result.content)
-                metadata.update(status=result.status_code, complete=True)
-                result.raise_for_status()
-                response = result.json()
-            finally:
-                stem.with_suffix(".json").write_text(json.dumps(metadata), encoding="utf-8")
+            result = await request_response(client, base_url, body, capture, turn)
+            result.raise_for_status()
+            response = result.json()
             if response.get("status") in {"failed", "incomplete"}:
                 raise RuntimeError(f"Responses API ended with status {response['status']}")
             output = response["output"]

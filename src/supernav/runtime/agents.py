@@ -11,6 +11,9 @@ from supernav.runtime.config import write_json
 from supernav.runtime.mcp import resolve_mcp_spec
 
 
+API_NAVIGATION_AGENTS = frozenset({"responses", "pi"})
+
+
 @dataclass
 class AgentResult:
     returncode: int
@@ -131,8 +134,13 @@ def get_agent_backend(agent_name: str) -> HarnessAgent:
 
         return ResponsesAgent()
 
+    if name == "pi":
+        from supernav.runtime.pi_agent import PiAgent
+
+        return PiAgent()
+
     raise ValueError(
-        f"unknown agent={name!r}; expected one of: codex, codex_profile, kimi, opencode, responses"
+        f"unknown agent={name!r}; expected one of: codex, codex_profile, kimi, opencode, responses, pi"
     )
 
 
