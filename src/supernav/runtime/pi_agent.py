@@ -25,7 +25,7 @@ class PiAgent(ResponsesAgent):
         self.thinking = str(agent_cfg.get("thinking_level") or "medium")
         return run_dir
 
-    async def _run_turns(self, client, base_url, model, prompt, schemas, tools, session, capture, events):
+    async def _run_turns(self, client, base_url, model, prompt, schemas, tools, session, capture, events, deadline):
         worker = Path(__file__).with_name("pi_episode.mjs")
         process = await asyncio.create_subprocess_exec(
             self.node, str(worker), str(self.modules),
@@ -40,7 +40,6 @@ class PiAgent(ResponsesAgent):
             await process.stdin.drain()
 
         turn = 0
-        closed = False
         try:
             await send({
                 "baseUrl": base_url, "model": model, "prompt": prompt,
@@ -61,7 +60,7 @@ class PiAgent(ResponsesAgent):
                     })
                 elif kind == "tool":
                     name, arguments = message["name"], message["arguments"]
-                    if closed or name not in tools:
+                    if name not in tools:
                         raise ValueError(f"MCP call outside the active tool whitelist: {name}")
                     record(events, "tool_call", name=name, input=arguments)
                     result = await session.call_tool(name, arguments)
@@ -72,12 +71,14 @@ class PiAgent(ResponsesAgent):
                     ]
                     tool_text = "\n".join(part["text"] for part in content if part["type"] == "text")
                     record(events, "tool_result", name=name, content=tool_text)
-                    closed = (
+                    if (
                         name == "hab_close_session"
                         and not result.isError
                         and tool_result_payload({"content": tool_text}).get("closed") is True
-                    )
-                    await send({"content": content, "isError": result.isError, "closed": closed})
+                    ):
+                        deadline.reschedule(None)
+                        return
+                    await send({"content": content, "isError": result.isError})
                 elif kind == "assistant_text":
                     record(events, "assistant_text", text=message["text"])
                 elif kind == "error":
@@ -85,8 +86,7 @@ class PiAgent(ResponsesAgent):
             code = await process.wait()
             if code:
                 raise RuntimeError((await process.stderr.read()).decode(errors="replace"))
-            if not closed:
-                raise RuntimeError("Pi ended the episode without a successful hab_close_session")
+            raise RuntimeError("Pi ended the episode without a successful hab_close_session")
         finally:
             if process.returncode is None:
                 process.kill()

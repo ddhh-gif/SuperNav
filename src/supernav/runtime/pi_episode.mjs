@@ -51,7 +51,6 @@ function keepCurrentImages(messages) {
 
 try {
   const setup = await receive();
-  let closed = false;
   const tools = setup.tools.map(schema => ({
     name: schema.name,
     label: schema.name,
@@ -59,7 +58,6 @@ try {
     parameters: schema.parameters,
     async execute(_id, args) {
       const result = await exchange({ type: "tool", name: schema.name, arguments: args });
-      closed = result.closed;
       return { content: result.content, details: undefined, isError: result.isError };
     },
   }));
@@ -88,11 +86,7 @@ try {
       ...options,
       apiKey: "local-pi-bridge",
       maxRetries: 0,
-      onPayload: payload => ({
-        ...payload,
-        ...(closed ? { tools: [] } : {}),
-        parallel_tool_calls: false,
-      }),
+      onPayload: payload => ({ ...payload, parallel_tool_calls: false }),
       fetch: async (url, init) => {
         const request = new Request(url, init);
         const response = await exchange({ type: "model", body: await request.text() });

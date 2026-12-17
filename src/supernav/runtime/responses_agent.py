@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import time
+import traceback
 from datetime import datetime, timezone
 
 from supernav.runtime.agents import AgentResult, model_name
@@ -87,6 +88,7 @@ class ResponsesAgent:
                 timed_out = True
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
+                traceback.print_exception(exc, file=errors)
             if error:
                 print(error, file=errors)
         return AgentResult(
@@ -120,7 +122,7 @@ class ResponsesAgent:
                 **self.benchmark_environment,
             },
         )
-        async with asyncio.timeout(timeout_s), httpx.AsyncClient(
+        async with asyncio.timeout(timeout_s) as deadline, httpx.AsyncClient(
             headers={"Authorization": f"Bearer {os.environ[env_key]}", "Accept-Encoding": "identity"},
             timeout=None,
         ) as client, stdio_client(params, errlog=errors) as (reader, writer), ClientSession(
@@ -142,18 +144,19 @@ class ResponsesAgent:
                  "parameters": tool.inputSchema, "strict": False}
                 for tool in tools.values()
             ]
-            await self._run_turns(client, base_url, model, prompt, schemas, tools, session, capture, events)
+            await self._run_turns(
+                client, base_url, model, prompt, schemas, tools, session, capture, events, deadline
+            )
 
-    async def _run_turns(self, client, base_url, model, prompt, schemas, tools, session, capture, events):
+    async def _run_turns(self, client, base_url, model, prompt, schemas, tools, session, capture, events, deadline):
         history = [{"role": "user", "content": prompt}]
-        closed = False
         turn = 0
         while True:
             turn += 1
             body = json.dumps({
                 "model": model,
                 "input": history,
-                "tools": [] if closed else schemas,
+                "tools": schemas,
                 "parallel_tool_calls": False,
                 "store": False,
                 "include": ["reasoning.encrypted_content"],
@@ -174,7 +177,7 @@ class ResponsesAgent:
                 if item["type"] != "function_call":
                     continue
                 name = item["name"]
-                if closed or name not in tools:
+                if name not in tools:
                     raise ValueError(f"MCP call outside the active tool whitelist: {name}")
                 arguments = json.loads(item["arguments"])
                 record(events, "tool_call", name=name, input=arguments)
@@ -193,19 +196,19 @@ class ResponsesAgent:
                     part["text"] for part in content if part["type"] == "input_text"
                 )}
                 record(events, "tool_result", name=name, **event)
+                if (
+                    name == "hab_close_session"
+                    and not result.isError
+                    and tool_result_payload(event).get("closed") is True
+                ):
+                    deadline.reschedule(None)
+                    return
                 history.append({
                     "type": "function_call_output", "call_id": item["call_id"], "output": content,
                 })
                 called = True
-                closed = (
-                    name == "hab_close_session"
-                    and not result.isError
-                    and tool_result_payload(event).get("closed") is True
-                )
             if not called:
-                if not closed:
-                    raise RuntimeError("Agent ended the episode without a successful hab_close_session")
-                return
+                raise RuntimeError("Agent ended the episode without a successful hab_close_session")
 
     def parse(self, raw_path, out_path):
         return list(iter_json_lines(raw_path))

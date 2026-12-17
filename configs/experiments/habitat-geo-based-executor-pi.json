@@ -6,7 +6,7 @@
   },
   "agents": {
     "pi": {
-      "timeout_s": 420,
+      "timeout_s": 3600,
       "thinking_level": "high",
       "provider": {
         "id": "micu",
