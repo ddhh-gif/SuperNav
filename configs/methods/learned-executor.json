@@ -26,6 +26,8 @@
       "tool_whitelist": [
         "hab_init_scene",
         "hab_turn",
+        "hab_world_model",
+        "hab_ranging",
         "hab_local_navigate",
         "hab_localnav_status",
         "hab_localnav_stop",
@@ -33,6 +35,7 @@
       ],
       "skill_names": [
         "global-navigation-learned-executor",
+        "habitat-observation-tools",
         "localnav-pointnav"
       ]
     }

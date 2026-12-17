@@ -27,6 +27,8 @@
       "tool_whitelist": [
         "hab_init_scene",
         "hab_turn",
+        "hab_world_model",
+        "hab_ranging",
         "hab_visual_point_navigate",
         "hab_close_session"
       ],
@@ -36,6 +38,7 @@
       "skill_name": "global-navigation-geo-based-executor",
       "skill_names": [
         "global-navigation-geo-based-executor",
+        "habitat-observation-tools",
         "localnav-pointnav-geo-based-executor"
       ]
     }

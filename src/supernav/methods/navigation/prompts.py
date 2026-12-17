@@ -174,9 +174,17 @@ def build_prompt(
     workspace_root: Path,
     prompts_dir: Optional[Path] = None,
 ) -> str:
+    observation_rule = ""
+    if "habitat-observation-tools" in (arm_cfg.get("skill_names") or ()):
+        observation_rule = (
+            "\nFor front-view depth measurements or candidate-position RGB previews, "
+            "use hab_ranging or hab_world_model as described by the "
+            "run-local habitat-observation-tools skill.\n"
+        )
     if arm_cfg.get("prompt_mode") == "minimal":
         return (
             f"{instruction.strip()}\nCall hab_close_session when finished.\n"
+            + observation_rule
             + _skill_text(arm_cfg, workspace_root=workspace_root)
         )
     explicit_position = _float_list_arg(
@@ -262,6 +270,7 @@ def build_prompt(
         common
         + "\n"
         + move
+        + observation_rule
         + _skill_text(arm_cfg, workspace_root=workspace_root)
         + "\n"
         + end

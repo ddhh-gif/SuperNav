@@ -9,6 +9,8 @@ Use MUST, MUST NOT, SHOULD, and MAY literally. Rule IDs are stable audit labels.
 
 ## Load the Needed Rules
 
+- To preview a candidate position or measure a front-view region, read the run-local
+  `habitat-observation-tools/SKILL.md` before calling the corresponding tool.
 - Before leaving the local area, taking a long return, or committing to a long hop,
   read [references/exploration-and-return.md](references/exploration-and-return.md)
   completely.
@@ -30,7 +32,7 @@ never substitute a user-level copy.
   `localnav-pointnav/SKILL.md` before the first `hab_local_navigate`.
 - **NM-LIFE-003 — Mapless evidence boundary.** MUST perceive and act only through the
   whitelisted MCP tools and their latest returned images. MUST NOT use shell, Python,
-  files, artifact directories, maps, coordinates, goal metadata, trajectories, evaluator
+  files, artifact directories, maps, world coordinates, goal metadata, trajectories, evaluator
   data, or hidden simulator state.
 - **NM-LIFE-004 — Formal finish.** MUST obtain exactly one close result with
   `closed=true`, then answer. A close call without `closed=true` is not a finish and

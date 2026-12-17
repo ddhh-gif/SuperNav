@@ -40,6 +40,7 @@ SUPPORTED_ACTIONS = (
     "get_collision_profile",
     "close_session",
     "get_panorama",
+    "sample_world_model",
     "analyze_depth",
     "query_depth",
     "depth_grid",

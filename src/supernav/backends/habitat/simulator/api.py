@@ -315,9 +315,25 @@ class HabitatAdapterApiMixin:
                     "payload": {
                         "points": "list of [u, v] pixel coordinates (optional)",
                         "bbox": "[x1, y1, x2, y2] pixel region (optional)",
+                        "normalized_bbox": (
+                            "[x1, y1, x2, y2] region in [0, 1] of the query image "
+                            "(optional alternative to bbox)"
+                        ),
                         "coordinate_space": "'rgb' (default, latest visible RGB image) or 'depth'",
                         "rgb_width": "int (optional) — visible RGB image width for coordinate mapping",
                         "rgb_height": "int (optional) — visible RGB image height for coordinate mapping",
+                    },
+                },
+                "sample_world_model": {
+                    "session_required": True,
+                    "payload": {
+                        "position": "position in meters (required)",
+                        "relative": (
+                            "bool (optional, default false) — true uses [right, up, forward] "
+                            "offsets from the current pose; false uses world [x, y, z]"
+                        ),
+                        "yaw": "heading in radians about Y (optional, default current heading)",
+                        "output_dir": "RGB artifact output directory (optional)",
                     },
                 },
                 "depth_grid": {

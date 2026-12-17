@@ -27,7 +27,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from supernav.paths import workspace_root
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from supernav.backends.habitat.trajectory import (
     McpTrajectoryLog,
@@ -65,6 +65,7 @@ try:
     from mcp.server.fastmcp import FastMCP, Image
 except ImportError:
     sys.exit('ERROR: compatible MCP SDK unavailable. Run: pip install "mcp>=1.27,<2"')
+from pydantic import Field
 
 
 # ---------------------------------------------------------------------------
@@ -1487,6 +1488,17 @@ def _extract_params(tool: Tool) -> List[inspect.Parameter]:
             continue
         ptype_name = pdef.get("type", "string") if isinstance(pdef, dict) else "string"
         ptype = _JSON_TYPE_TO_PYTHON.get(ptype_name, str)
+        if ptype_name == "array" and "minItems" in pdef and "maxItems" in pdef:
+            items = pdef["items"]
+            item_type = _JSON_TYPE_TO_PYTHON[items["type"]]
+            if "minimum" in items or "maximum" in items:
+                item_type = Annotated[
+                    item_type, Field(ge=items.get("minimum"), le=items.get("maximum"))
+                ]
+            ptype = Annotated[
+                list[item_type],
+                Field(min_length=pdef["minItems"], max_length=pdef["maxItems"]),
+            ]
 
         if pname in required:
             required_params.append(
@@ -1718,6 +1730,8 @@ def _make_typed_wrapper(tool: Tool, mcp_name: str, *, inline_images: bool):
                 body, inline_paths = shaped
             else:
                 body = shaped
+        elif tool_name == "world_model":
+            inline_paths = _llm_rgb_image_paths(_extract_visual_paths(body), max_images=4)
         body = _strip_eval_only_fields(body)
         return _finalize_mcp_response(
             tool_name=tool_name,

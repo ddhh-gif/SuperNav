@@ -1,4 +1,4 @@
-"""Read-only depth tools that query the bridge without image capture."""
+"""Navigation tools for depth queries and remote RGB observation."""
 
 from __future__ import annotations
 
@@ -207,6 +207,91 @@ class SideDepthGridTool:
         return ToolResult(ok=True, body=result)
 
 
+class WorldModelTool:
+    metadata = ToolMetadata(
+        name="world_model",
+        category=ToolCategory.PERCEPTION,
+        description=(
+            "Observe a target position in meters. Use relative=true for offsets "
+            "[right, up, forward] from the current pose; the default uses world "
+            "coordinates [x, y, z]. Returns four "
+            "RGB images ordered front, right, back, left. Optional yaw is in "
+            "radians about world Y and defaults to the current heading. "
+            "The agent stays at its original pose after the query."
+        ),
+        parameters_schema={
+            "type": "object",
+            "properties": {
+                "position": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "minItems": 3,
+                    "maxItems": 3,
+                },
+                "yaw": {"type": "number"},
+                "relative": {"type": "boolean", "default": False},
+            },
+            "required": ["position"],
+        },
+        permission=PermissionLevel.MUTATING,
+    )
+
+    def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        result = ctx.bridge.call(
+            "sample_world_model",
+            {
+                "position": args["position"],
+                "yaw": args.get("yaw"),
+                "relative": args.get("relative", False),
+                "output_dir": ctx.output_dir,
+            },
+        )
+        return ToolResult(
+            ok=True,
+            body=result,
+            captured_images=[image["path"] for image in result["panorama_images"]],
+        )
+
+
+class RangingTool:
+    metadata = ToolMetadata(
+        name="ranging",
+        category=ToolCategory.PERCEPTION,
+        description=(
+            "Measure distance in meters from the current forward depth view. "
+            "Optional roi is [x1, y1, x2, y2] normalized to [0, 1] from the "
+            "top-left corner. Omit roi to measure the full frame. Returns "
+            "minimum, maximum, mean, median, and center depth and valid pixel counts."
+        ),
+        parameters_schema={
+            "type": "object",
+            "properties": {
+                "roi": {
+                    "type": "array",
+                    "items": {"type": "number", "minimum": 0, "maximum": 1},
+                    "minItems": 4,
+                    "maxItems": 4,
+                },
+            },
+        },
+        permission=PermissionLevel.READ_ONLY,
+    )
+
+    def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
+        roi = args.get("roi")
+        result = ctx.bridge.call(
+            "query_depth",
+            {
+                "coordinate_space": "depth",
+                "normalized_bbox": [0.0, 0.0, 1.0, 1.0] if roi is None else roi,
+            },
+        )
+        return ToolResult(
+            ok=True,
+            body={"depth_unit": result["depth_unit"], **result["bbox_result"]},
+        )
+
+
 # ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
@@ -215,6 +300,8 @@ ToolRegistry.register(DepthAnalyzeTool())
 ToolRegistry.register(QueryDepthTool())
 ToolRegistry.register(DepthGridTool())
 ToolRegistry.register(SideDepthGridTool())
+ToolRegistry.register(WorldModelTool())
+ToolRegistry.register(RangingTool())
 
 
 __all__ = [
@@ -222,4 +309,6 @@ __all__ = [
     "QueryDepthTool",
     "DepthGridTool",
     "SideDepthGridTool",
+    "WorldModelTool",
+    "RangingTool",
 ]

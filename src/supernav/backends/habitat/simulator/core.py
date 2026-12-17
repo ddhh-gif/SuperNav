@@ -83,6 +83,7 @@ class HabitatAdapterCoreMixin:
             "get_scene_graph": self._get_scene_graph,
             "close_session": self._close_session,
             "get_panorama": self._get_panorama,
+            "sample_world_model": self._sample_world_model,
             "analyze_depth": self._analyze_depth,
             "query_depth": self._query_depth,
             "depth_grid": self._depth_grid,

@@ -750,6 +750,21 @@ class HabitatAdapterNavigationMixin:
 
         points = payload.get("points")
         bbox = payload.get("bbox")
+        normalized_bbox = payload.get("normalized_bbox")
+        if normalized_bbox is not None:
+            if bbox is not None:
+                raise HabitatAdapterError('Provide either "bbox" or "normalized_bbox"')
+            x1, y1, x2, y2 = self._coerce_float_list(
+                normalized_bbox, 4, "payload.normalized_bbox"
+            )
+            if not (0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0):
+                raise HabitatAdapterError("Normalized ROI must have ordered corners in [0, 1]")
+            bbox = [
+                math.floor(x1 * source_w),
+                math.floor(y1 * source_h),
+                math.ceil(x2 * source_w),
+                math.ceil(y2 * source_h),
+            ]
 
         if points is not None:
             if not isinstance(points, list):

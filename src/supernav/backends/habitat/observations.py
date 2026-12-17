@@ -7,6 +7,7 @@ import math
 import os
 from typing import Any, Dict, Mapping, Optional
 import numpy as np
+from supernav.backends.habitat.simulator import sdk as habitat_sim
 from supernav.backends.habitat.simulator.types import (
     _DEFAULT_DEPTH_VIS_MAX, _DEFAULT_VISUAL_OUTPUT_DIR, HabitatAdapterError,
 )
@@ -15,6 +16,76 @@ from supernav.backends.habitat.visible_targets import SuperNavVisibleTargetsMixi
 
 
 class SuperNavObservationMixin(SuperNavVisibleTargetsMixin):
+    def _sample_world_model(
+        self, session_id: Optional[str], payload: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        session = self._require_session(session_id)
+        coordinates = self._coerce_float_list(payload.get("position"), 3, "payload.position")
+        if not all(math.isfinite(value) for value in coordinates):
+            raise HabitatAdapterError("position must contain finite coordinates")
+        position = np.asarray(coordinates, dtype=np.float32)
+        relative = self._coerce_bool(payload.get("relative", False), "payload.relative")
+        forward = self._forward_vector(session)
+        if relative:
+            right = np.array([-forward[2], 0.0, forward[0]], dtype=np.float32)
+            up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+            position = (
+                self._current_position(session)
+                + coordinates[0] * right + coordinates[1] * up + coordinates[2] * forward
+            )
+        output_dir = payload.get("output_dir", _DEFAULT_VISUAL_OUTPUT_DIR)
+        if not isinstance(output_dir, str) or not output_dir:
+            raise HabitatAdapterError("output_dir must be a non-empty string")
+        yaw = payload.get("yaw")
+        if yaw is None:
+            yaw = math.atan2(-float(forward[0]), -float(forward[2]))
+        else:
+            yaw = self._coerce_float(yaw, "payload.yaw")
+            if not math.isfinite(yaw):
+                raise HabitatAdapterError("yaw must be finite")
+
+        agent = session.simulator.get_agent(session.agent_id)
+        saved_state = agent.get_state()
+        sample_state = habitat_sim.AgentState()
+        sample_state.position = position
+        session_dir = self._session_output_dir(output_dir, session.session_id)
+        session.capture_counter += 1
+        images = []
+
+        # The navigation teleport actions rebase trajectories. Sample directly
+        # through the SDK so the episode pose history and observation cache stay intact.
+        try:
+            for direction in self._PANORAMA_DIRECTIONS:
+                turn_right = math.radians(self._PANORAMA_TURN_RIGHT_DEGREES[direction])
+                half_yaw = (yaw - turn_right) / 2
+                sample_state.rotation = [0.0, math.sin(half_yaw), 0.0, math.cos(half_yaw)]
+                agent.set_state(sample_state, infer_sensor_states=True)
+                self._sync_visual_robot_pose(session)
+                observation = self._capture_sensor_observations(session)
+                color = self._export_visuals(
+                    observation=observation,
+                    output_dir=session_dir,
+                    sensors=["color_sensor"],
+                    depth_max=_DEFAULT_DEPTH_VIS_MAX,
+                    session_id=session.session_id,
+                    step_count=session.step_count,
+                    capture_seq=session.capture_counter,
+                    filename_prefix=f"world_model_{direction}",
+                )["color_sensor"]
+                if not color["ok"]:
+                    raise HabitatAdapterError(color["error"])
+                images.append({
+                    "direction": direction,
+                    "path": color["path"],
+                    "width": color["width"],
+                    "height": color["height"],
+                })
+        finally:
+            agent.set_state(saved_state, infer_sensor_states=False)
+            self._sync_visual_robot_pose(session)
+
+        return {"session_id": session.session_id, "panorama_images": images}
+
     def _get_panorama(
         self, session_id: Optional[str], payload: Mapping[str, Any]
     ) -> Dict[str, Any]:
