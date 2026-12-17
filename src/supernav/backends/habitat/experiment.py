@@ -10,7 +10,7 @@ from supernav.paths import asset_root
 from supernav.backends.habitat.config import scene_config_path, task_profile_environment, build_mcp_spec
 from supernav.methods.navigation.task_profile import resolve_task_profile
 from supernav.backends.habitat.bridge_lifecycle import episode_bridge
-from supernav.methods.navigation.prompts import build_prompt
+from supernav.methods.navigation.prompts import build_prompt, build_responses_prompt
 from supernav.evaluation.metrics import compute_metrics
 from supernav.evaluation.replay_manifest import build_manifest, default_visuals_root
 from supernav.runtime.streams import augment_canonical_events, session_id_from_events, write_canonical_events
@@ -214,6 +214,9 @@ class HabitatBackend:
         build_mcp_spec(workspace_root=root, config=config, arm_cfg=arm)
 
     def prompt(self, *, task, **kwargs):
+        arm = kwargs["arm_cfg"]
+        if arm.get("_agent_backend") == "responses":
+            return build_responses_prompt(task.instruction, arm)
         return build_prompt(instruction=task.instruction, scene=task.scene,
                             scene_dataset_config_file=task.scene_config, spawn=task.spawn, **kwargs)
 

@@ -131,7 +131,8 @@ def main() -> int:
     native_arms = [
         name
         for name in arms
-        if str(merged_arm(cfg, name).get("skill_mode") or "").lower() == "native"
+        if cfg.get("agent") != "responses"
+        and str(merged_arm(cfg, name).get("skill_mode") or "").lower() == "native"
     ]
     snapshot_root = None
     visibility_cache_dir = None

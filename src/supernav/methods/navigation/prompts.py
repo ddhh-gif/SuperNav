@@ -163,6 +163,31 @@ def _float_list_arg(value: Any, *, length: int) -> list[float] | None:
         return None
 
 
+def build_responses_prompt(instruction: str, arm_cfg: Mapping[str, Any]) -> str:
+    """Build the model input from task instructions and navigation policy only."""
+    movement = {
+        "visual_point": "hab_visual_point_navigate",
+        "localnav": "hab_local_navigate",
+    }[arm_cfg["movement"]]
+    sections = [
+        "Complete this indoor navigation task.\n" + instruction.strip(),
+        (
+            "Call hab_init_scene once with no arguments. Inspect all four returned views. "
+            f"Use {movement} to move toward visible points in the latest observation. "
+            "Explore unvisited openings when the target is out of view, and refresh your "
+            "visual evidence after moving. Use actual navigation observations for arrival "
+            "and goal evidence. Finish with hab_close_session(outcome=\"achieved\") once "
+            "you reach the target or with outcome=\"blocked\" when the episode is blocked."
+        ),
+    ]
+    source_root = arm_cfg.get("_inline_skill_root")
+    if source_root and "habitat-observation-tools" in (arm_cfg.get("skill_names") or ()):
+        skill_path = Path(source_root) / "habitat-observation-tools" / "SKILL.md"
+        skill = skill_path.read_text(encoding="utf-8")
+        sections.append(skill.split("\n---\n", 1)[-1].strip())
+    return "\n\n".join(sections) + "\n"
+
+
 def build_prompt(
     *,
     arm_name: str,

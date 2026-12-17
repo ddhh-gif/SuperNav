@@ -136,7 +136,15 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
     skill_mode = str(arm_cfg.get("skill_mode") or "").strip().lower()
     if not skill_mode and arm_cfg.get("skill_file"):
         skill_mode = "prompt"
-    if skill_mode == "native":
+    inline_skill = skill_mode == "native" and agent_name == "responses"
+    if inline_skill:
+        runtime_cfg = cfg.get("skill_runtime") or {}
+        source_root = resolve_asset_path(runtime_cfg.get("root"), base=root)
+        if source_root is None:
+            raise ValueError("skill_runtime.root is required for the Responses navigation prompt")
+        arm_cfg["_inline_skill_root"] = str(source_root)
+        skill_summary = {"mode": "inline"}
+    elif skill_mode == "native":
         runtime_cfg = cfg.get("skill_runtime")
         if not isinstance(runtime_cfg, dict):
             raise ValueError("native skill arm requires config.skill_runtime")
@@ -281,7 +289,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
             run_payload["provider_error"] = str(exc)
             write_json(run_dir / "run.json", run_payload)
             raise
-    if skill_mode == "native":
+    if skill_mode == "native" and not inline_skill:
         runtime_cfg = cfg.get("skill_runtime", {})
         gate = str(runtime_cfg.get("visibility_gate") or "required").lower()
         if gate not in {"required", "off"}:

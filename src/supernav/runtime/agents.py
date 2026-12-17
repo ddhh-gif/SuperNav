@@ -126,7 +126,14 @@ def get_agent_backend(agent_name: str) -> HarnessAgent:
 
         return KimiAgent()
 
-    raise ValueError(f"unknown agent={name!r}; expected one of: codex, codex_profile, kimi, opencode")
+    if name == "responses":
+        from supernav.runtime.responses_agent import ResponsesAgent
+
+        return ResponsesAgent()
+
+    raise ValueError(
+        f"unknown agent={name!r}; expected one of: codex, codex_profile, kimi, opencode, responses"
+    )
 
 
 def model_name(model_cfg: Mapping[str, Any]) -> Optional[str]:

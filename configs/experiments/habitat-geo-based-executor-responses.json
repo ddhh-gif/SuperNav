@@ -1,0 +1,9 @@
+{
+  "extends": ["habitat-geo-based-executor.json"],
+  "agent": "responses",
+  "agents": {
+    "responses": {
+      "timeout_s": 420
+    }
+  }
+}
