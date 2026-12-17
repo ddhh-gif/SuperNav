@@ -9,8 +9,6 @@ Use MUST, MUST NOT, SHOULD, and MAY literally. Rule IDs are stable audit labels.
 
 ## Load the Needed Rules
 
-- To preview a candidate position or measure a front-view region, read the run-local
-  `habitat-observation-tools/SKILL.md` before calling the corresponding tool.
 - Before leaving the local area, taking a long return, or committing to a long hop,
   read [references/exploration-and-return.md](references/exploration-and-return.md)
   completely.
