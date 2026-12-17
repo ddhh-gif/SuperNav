@@ -23,6 +23,7 @@ from supernav.runtime.config import (
     resolve_path,
     write_json,
 )
+from supernav.runtime.instructions import agent_policy
 from supernav.experiments.arguments import add_config_arguments, select_config
 from supernav.experiments.config import load_experiment_config
 from supernav.experiments.deployment import deploy_task
@@ -199,6 +200,10 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
     prompts_dir = resolve_prompts_dir(cfg, workspace_root=root)
     prompt = backend.prompt(task=task, arm_name=args.arm, arm_cfg=arm_cfg,
                             workspace_root=root, prompts_dir=prompts_dir)
+    if agent_name in API_NAVIGATION_AGENTS:
+        policy = agent_policy(cfg, arm_cfg=arm_cfg).strip()
+        if policy:
+            prompt = f"{policy}\n\n{prompt}"
     (run_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
     run_payload = {
         "run_id": run_id,

@@ -118,7 +118,6 @@ class ResponsesAgent:
                 **os.environ,
                 **self.spec.environment,
                 **self.benchmark_environment,
-                "HAB_MCP_MINIMAL_TASK": "1",
             },
         )
         async with asyncio.timeout(timeout_s), httpx.AsyncClient(
