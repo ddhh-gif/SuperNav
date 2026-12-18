@@ -26,7 +26,7 @@ from supernav.runtime.config import (
 from supernav.runtime.instructions import agent_policy
 from supernav.experiments.arguments import add_config_arguments, select_config
 from supernav.experiments.config import load_experiment_config
-from supernav.experiments.provenance import current_code, record_provenance
+from supernav.experiments.provenance import current_code, record_provenance, runtime_changes
 from supernav.experiments.deployment import deploy_task
 from supernav.evaluation.metrics import append_jsonl
 from supernav.runtime.skill_runtime import create_skill_snapshot, load_skill_snapshot
@@ -101,7 +101,7 @@ def run_one(args: argparse.Namespace) -> Dict[str, Any]:
     expected_code = load_json(args.provenance_file)["code"]
     execution_code = current_code()
     if (expected_code.get("commit") != execution_code.get("commit")
-            or execution_code.get("runtime_status")):
+            or runtime_changes(execution_code, cfg.get("agent"))):
         raise RuntimeError(f"Experiment code changed since {args.provenance_file}; start a new sweep")
     cfg["_provenance_file"] = args.provenance_file
     write_json(run_dir / "experiment.resolved.json", cfg)

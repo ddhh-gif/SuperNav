@@ -41,6 +41,15 @@ def current_code():
     return _git(Path(__file__).resolve().parent)
 
 
+def runtime_changes(code, agent):
+    lines = (code.get("runtime_status") or "").splitlines()
+    if agent in {"pi", "responses", None}:
+        # The Codex CLI backend is imported only when it is selected.
+        lines = [line for line in lines
+                 if line.split(maxsplit=1)[-1] != "src/supernav/runtime/codex_agent.py"]
+    return "\n".join(lines)
+
+
 def _environment():
     relevant = ("HAB_", "HABITAT_", "SUPERNAV_", "NAV_", "CUDA_", "EGL_", "LD_", "PYTHON", "OMP_")
     explicit = {"PATH", "CODEX_HOME", "VIRTUAL_ENV", "CONDA_PREFIX", "HTTP_PROXY", "HTTPS_PROXY",
@@ -195,5 +204,5 @@ def record_provenance(output, *, root, config, config_sources=(), rows=(), instr
         "files": list(files.entries.values()),
         "external_file_identity": "resolved path, size and mtime at execution start",
     })
-    if code.get("runtime_status"):
+    if runtime_changes(code, config.get("agent")):
         raise RuntimeError(f"Uncommitted runtime files in {code['path']}; commit them before the experiment. See {output}")
