@@ -1,4 +1,4 @@
-"""Score public HabitatGS v1 submissions, including ordered prefix SR1...SRk."""
+"""Score HabitatGS submissions for SuperNav Table 1 or public benchmark v1."""
 from __future__ import annotations
 
 import argparse
@@ -12,25 +12,33 @@ from supernav.evaluation.objectnav.habitatgs_data import (
 )
 
 
-def stage_success_rates(results: list[dict]) -> list[dict]:
+DEFAULT_PROTOCOL = "paper-table1"
+PROTOCOL_THRESHOLDS_M = {"paper-table1": 1.0, "public-v1": 0.1}
+
+
+def stage_success_rates(results: list[dict], *, include_runtime_errors=False) -> list[dict]:
     """Prefix completion does not require STOP; use eligible evaluated episodes.
 
-    Keep total/error denominators alongside the public contract's evaluated
-    denominator. Missing submissions remain failures. Never count unordered hits.
+    Report eligible episodes, scored episodes and runtime errors alongside each rate.
     """
     rows = []
     for k in range(1, max((r["target_count"] for r in results), default=0) + 1):
         eligible = [r for r in results if r["target_count"] >= k]
-        evaluated = [r for r in eligible if r["status"] != "runtime_error"]
+        runtime_errors = sum(r["status"] == "runtime_error" for r in eligible)
+        evaluated = eligible if include_runtime_errors else [r for r in eligible if r["status"] != "runtime_error"]
         successes = sum(r["visited_targets"] >= k for r in evaluated)
         rows.append({"stage": k, "eligible_total": len(eligible), "evaluated": len(evaluated),
-                     "runtime_errors": len(eligible) - len(evaluated), "successes": successes,
+                     "runtime_errors": runtime_errors, "successes": successes,
                      "success_rate": successes / len(evaluated) if evaluated else None})
     return rows
 
 
-def score_submissions(episodes, submissions, geometry, reference="global_shortest"):
+def score_submissions(episodes, submissions, geometry, reference="global_shortest", *, protocol="public-v1"):
     """geometry(episode) supplies evaluator-only (geodesic-nearest, navigable)."""
+    include_runtime_errors = protocol == "paper-table1"
+    if include_runtime_errors:
+        reference = "global_shortest"
+    threshold_m = PROTOCOL_THRESHOLDS_M[protocol]
     ids = {e["episode_id"] for e in episodes}
     by_id = {}
     for row in submissions["episodes"]:
@@ -43,10 +51,19 @@ def score_submissions(episodes, submissions, geometry, reference="global_shortes
         submission = by_id.get(episode["episode_id"])
         # Missing submissions still use the full denominator but need no mesh.
         nearest, navigable = geometry(episode) if submission is not None else (None, None)
-        results.append(score_episode(episode, submission, nearest, navigable, reference))
-    payload = {"schema": "supernav_habitatgs_scores/v1", "summary": aggregate(results), "episodes": results}
+        results.append(score_episode(
+            episode, submission, nearest, navigable, reference,
+            threshold_m=threshold_m, include_runtime_errors=include_runtime_errors,
+        ))
+    payload = {
+        "schema": "supernav_habitatgs_scores/v1",
+        "scoring_protocol": {"name": protocol, "threshold_m": threshold_m, "comparator": "<",
+                             "include_runtime_errors": include_runtime_errors},
+        "summary": aggregate(results, include_runtime_errors=include_runtime_errors),
+        "episodes": results,
+    }
     if any(e["ordered"] for e in episodes):
-        payload["stage_sr"] = stage_success_rates(results)
+        payload["stage_sr"] = stage_success_rates(results, include_runtime_errors=include_runtime_errors)
     return payload
 
 
@@ -58,7 +75,11 @@ def main() -> int:
     parser.add_argument("--submissions", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--reference", choices=("global_shortest", "local_shortest"), default="global_shortest")
+    parser.add_argument("--protocol", default=DEFAULT_PROTOCOL,
+                        help="paper-table1 uses <1 m; public-v1 uses <0.1 m (default: %(default)s)")
     args = parser.parse_args()
+    if args.protocol == "paper-table1":
+        args.reference = "global_shortest"
     if args.output.exists():
         parser.error("output exists; choose a new file")
     episodes, assets, provenance = load_release(args.dataset_root, args.task)
@@ -94,12 +115,12 @@ def main() -> int:
 
         return nearest, pf.is_navigable
 
-    payload = score_submissions(episodes, submissions, geometry, args.reference)
+    payload = score_submissions(episodes, submissions, geometry, args.reference, protocol=args.protocol)
     payload["provenance"] = {**provenance, "submissions_sha256": sha256(args.submissions),
                              "reference": args.reference, "navmesh_checksums_verified": True,
                              "verified_navmeshes": sorted(checked)}
     write_new(args.output, payload)
-    print(json.dumps({k: v for k, v in payload.items() if k in ("summary", "stage_sr")}))
+    print(json.dumps({k: v for k, v in payload.items() if k in ("scoring_protocol", "summary", "stage_sr")}))
     return 0
 
 
