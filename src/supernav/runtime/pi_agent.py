@@ -5,10 +5,65 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import sys
 from pathlib import Path
+
+import httpx
 
 from supernav.runtime.responses_agent import ResponsesAgent, record, request_response
 from supernav.runtime.streams import tool_result_payload
+
+
+def _retryable_stream_failure(response):
+    if b"event: response.failed" not in response and b"event: error" not in response:
+        return False
+    for line in response.splitlines():
+        if not line.startswith(b"data: {"):
+            continue
+        event = json.loads(line[6:])
+        if event.get("type") == "response.failed":
+            return (event["response"].get("error") or {}).get("code") == "upstream_error"
+        if event.get("type") == "error":
+            return event.get("code") == "upstream_http2_stream_error"
+    return False
+
+
+async def _request_pi_turn(client, base_url, body, capture, turn):
+    timeout = httpx.Timeout(180, connect=30)
+    attempt = 0
+    delay = 2
+    try:
+        async with asyncio.timeout(None) as retry_window:
+            while True:
+                attempt_capture = capture
+                if attempt:
+                    attempt_capture = capture / f"retry-{attempt}"
+                    attempt_capture.mkdir(exist_ok=True)
+                try:
+                    response = await request_response(
+                        client, base_url, body, attempt_capture, turn, timeout=timeout
+                    )
+                except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as error:
+                    failure = type(error).__name__
+                else:
+                    if response.status_code in {429, 500, 502, 503, 504}:
+                        failure = f"HTTP {response.status_code}"
+                    elif _retryable_stream_failure(response.content):
+                        failure = "upstream stream failure"
+                    else:
+                        return response
+
+                if attempt == 0:
+                    retry_window.reschedule(asyncio.get_running_loop().time() + 30 * 60)
+                attempt += 1
+                print(f"Pi model turn {turn}: {failure}; retry {attempt} in {delay}s", file=sys.stderr)
+                # The failed response stays outside Pi, so no tool call can be replayed.
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+    except TimeoutError as error:
+        if not retry_window.expired():
+            raise
+        raise RuntimeError(f"Pi model turn {turn}: 30-minute retry window expired after {failure}") from error
 
 
 class PiAgent(ResponsesAgent):
@@ -50,9 +105,8 @@ class PiAgent(ResponsesAgent):
                 kind = message["type"]
                 if kind == "model":
                     turn += 1
-                    response = await request_response(
-                        client, base_url, message["body"].encode(), capture, turn
-                    )
+                    body = message["body"].encode()
+                    response = await _request_pi_turn(client, base_url, body, capture, turn)
                     await send({
                         "status": response.status_code,
                         "contentType": response.headers.get("content-type", "text/event-stream"),

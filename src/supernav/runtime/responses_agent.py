@@ -34,7 +34,7 @@ def record(file, event_type, **fields):
     }, ensure_ascii=False) + "\n")
 
 
-async def request_response(client, base_url, body, capture, turn):
+async def request_response(client, base_url, body, capture, turn, **request_options):
     stem = capture / f"{turn:04d}"
     stem.with_suffix(".request").write_bytes(body)
     metadata = {
@@ -43,7 +43,8 @@ async def request_response(client, base_url, body, capture, turn):
     }
     try:
         response = await client.post(
-            f"{base_url}/responses", content=body, headers={"Content-Type": "application/json"}
+            f"{base_url}/responses", content=body, headers={"Content-Type": "application/json"},
+            **request_options,
         )
         stem.with_suffix(".response").write_bytes(response.content)
         metadata.update(status=response.status_code, complete=True)
