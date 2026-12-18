@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         "score-objectnav": (score_objectnav, "Score ObjectNav evidence offline."),
         "score-multi-objectnav": (score_multi_objectnav, "Score legacy goal-mark/bbox evidence (not public HabitatGS v1)."),
         "export-habitatgs": (partial(_module_main, "supernav.evaluation.objectnav.export_habitatgs"), "Export trusted GS primitive-action traces."),
-        "score-habitatgs": (partial(_module_main, "supernav.evaluation.objectnav.score_habitatgs"), "Score public GS SR/SPL and ordered stage SR."),
+        "score-habitatgs": (partial(_module_main, "supernav.evaluation.objectnav.score_habitatgs"), "Score HabitatGS SR/SPL and ordered stage SR (defaults to SuperNav Table 1)."),
         "prepare": (prepare, "Prepare task manifests and experiment recipes."),
     }
     for name, module, description in (

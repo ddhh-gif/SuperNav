@@ -159,6 +159,13 @@ SuperNav 仅加载已提交任务的 NavMesh，并在输出 provenance 中列出
 
 ## 6. 成功规则、SPL 与分阶段 SR
 
+`score-habitatgs` 默认采用 SuperNav 论文 Table 1 的口径（`paper-table1`）。
+到达判定使用严格小于 1 m 的 NavMesh 测地距离。整条任务成功要求显式
+STOP。SPL 使用全局最短参考路径，SR 和 SPL 以完整任务集为分母，
+运行错误计零分。分阶段 SR 按所有符合目标数量的任务计入分母。
+
+使用 `--protocol public-v1` 可切换到下面的公开 benchmark 口径。评分文件会记录实际使用的口径和阈值。
+
 - **Single**：执行 STOP 时，到任一 approved viewpoint 的 NavMesh 测地距离严格 `<0.1m`。
 - **Multi**：沿真实轨迹按顺序命中所有目标区域，再 STOP；终点不必继续停留在最后目标附近。
   重叠的连续区域可在同一记录位置完成。不使用 bbox、单个参考终点或欧式距离替代测地距离。

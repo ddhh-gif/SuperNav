@@ -176,6 +176,14 @@ audited error evidence; the exporter stops for review rather than guessing their
 
 ## 6. Success, SPL and stage SR
 
+`score-habitatgs` defaults to SuperNav Table 1 (`--protocol paper-table1`).
+It uses a strict 1 m navmesh-geodesic arrival threshold, explicit STOP for
+episode success, the global shortest reference, and the full task denominator.
+Runtime errors contribute zero to episode SR and SPL. Ordered prefix SR uses
+all eligible episodes and counts visits recorded before termination.
+Use `--protocol public-v1` for the public benchmark contract below. The score
+file records the selected protocol and threshold.
+
 - **Single:** STOP with navmesh geodesic distance strictly `<0.1m` to any approved viewpoint.
 - **Multi:** visit all target regions in order along the recorded trajectory, then
   STOP. The terminal pose need not stay at the final target. Consecutive overlapping

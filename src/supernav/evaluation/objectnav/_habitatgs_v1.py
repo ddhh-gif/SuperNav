@@ -2,7 +2,8 @@
 # Vendored scoring functions from yyh929/HabitatGS-Benchmark evaluation/score.py
 # revision 4a8fe5cf654c1d19f0c3c992720d3c4f57844f12
 # upstream file SHA256: 37bb98a11141eae72fa68b464a8c1a9ea32773b83e74ac5745a4211992b6716e
-# Keep score_episode/aggregate behavior identical to that public contract.
+# Default arguments preserve the public contract. SuperNav also uses this scorer
+# for the paper's instance-navigation protocol.
 """Score recorded ObjectNav/ordered Multi-ObjectNav trajectories on their navmesh."""
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ def position(value):
     return value
 
 
-def score_episode(episode, submission, nearest, navigable, reference="global_shortest"):
+def score_episode(episode, submission, nearest, navigable, reference="global_shortest", *,
+                  threshold_m=0.1, include_runtime_errors=False):
     """Callbacks are evaluator-owned; no GT or target arrival feedback goes to policy."""
     if episode["schema"] != "habitat_gs/objectnav/v1" or episode["evaluation"]["success"] != {
         "metric": "distance_to_approved_viewpoint_set", "threshold_m": 0.1, "comparator": "<"
@@ -75,7 +77,7 @@ def score_episode(episode, submission, nearest, navigable, reference="global_sho
             # Several successive target regions may overlap at the same observed pose.
             while active < len(goals):
                 distance = nearest(current, goals[active])
-                if not (math.isfinite(distance) and 0 <= distance < 0.1):
+                if not (math.isfinite(distance) and 0 <= distance < threshold_m):
                     break
                 active += 1
         if action == "stop":
@@ -83,12 +85,12 @@ def score_episode(episode, submission, nearest, navigable, reference="global_sho
                 success = active == len(goals)
             else:
                 distance = nearest(current, goals[0])
-                success = math.isfinite(distance) and 0 <= distance < 0.1
+                success = math.isfinite(distance) and 0 <= distance < threshold_m
                 active = int(success)
             result.update(status="stopped", success=success)
             break
     result.update(visited_targets=active, path_length_m=length)
-    if result["status"] == "runtime_error":
+    if result["status"] == "runtime_error" and not include_runtime_errors:
         result.update(success=None, spl=None)
     elif result["success"]:
         denominator = max(reference_length, length)
@@ -96,11 +98,12 @@ def score_episode(episode, submission, nearest, navigable, reference="global_sho
     return result
 
 
-def aggregate(results):
-    evaluated = [r for r in results if r["status"] != "runtime_error"]
+def aggregate(results, *, include_runtime_errors=False):
+    runtime_errors = sum(r["status"] == "runtime_error" for r in results)
+    evaluated = results if include_runtime_errors else [r for r in results if r["status"] != "runtime_error"]
     return {
         "total": len(results), "evaluated": len(evaluated),
-        "runtime_errors": len(results) - len(evaluated),
+        "runtime_errors": runtime_errors,
         "successes": sum(bool(r["success"]) for r in evaluated),
         "success_rate": sum(bool(r["success"]) for r in evaluated) / len(evaluated) if evaluated else None,
         "spl": sum(r["spl"] for r in evaluated) / len(evaluated) if evaluated else None,
