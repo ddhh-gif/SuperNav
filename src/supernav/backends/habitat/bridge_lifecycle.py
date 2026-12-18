@@ -19,6 +19,7 @@ from supernav.backends.base import BridgeStartupError
 def episode_bridge(
     *, root: Path, config: dict, port: int, log_path: Path, dry_run: bool,
     live_context: dict | None = None,
+    provenance_path: Path | None = None,
 ):
     bridge = config.get("bridge", {})
     if dry_run or not bridge.get("per_episode", False):
@@ -32,6 +33,8 @@ def episode_bridge(
             raise BridgeStartupError(f"Bridge port {port} is already occupied")
     env = dict(os.environ)
     env.update(process_environment(config))
+    if provenance_path is not None:
+        env["SUPERNAV_SIMULATOR_PROVENANCE_FILE"] = str(provenance_path.resolve())
     if env.get("SUPERNAV_LIVE_DIR") and live_context:
         env["SUPERNAV_LIVE_CONTEXT"] = json.dumps(live_context, ensure_ascii=False)
     visuals = config.get("visuals_root")

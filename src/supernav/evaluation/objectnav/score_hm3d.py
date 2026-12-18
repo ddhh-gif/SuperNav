@@ -388,6 +388,27 @@ def main() -> int:
         return 1
     by_task = _latest_by_task(run_dirs)
     duplicates = len(run_dirs) - len(by_task)
+    out_json = args.out_json or (
+        args.runs_root / "mtu3d_replica_score.json"
+        if args.mtu3d_replica else args.runs_root / "official_score.json"
+    )
+    from supernav.experiments.provenance import record_provenance
+    selected_rows = [rows[slugify(task)] for task in by_task if slugify(task) in rows]
+    scoring_inputs = [(args.instructions, "task_manifest"), (args.runs_root, "runs"),
+                      (args.visuals_root, "trajectories"), (args.scenes_root, "scoring_scenes")]
+    for row in selected_rows:
+        mesh = find_navmesh(args.scenes_root, row["ground_truth"]["hm3d_split"], row["scene"])
+        if mesh:
+            scoring_inputs.append((mesh, "scoring_navmesh"))
+    for run_dir in by_task.values():
+        scoring_inputs.extend((run_dir / name, "episode_evidence") for name in ("run.json", "metrics.json"))
+        metrics_path = run_dir / "metrics.json"
+        if metrics_path.is_file():
+            session = json.loads(metrics_path.read_text()).get("session_id")
+            if session:
+                scoring_inputs.append((args.visuals_root / f"{session}.trajectory.json", "scoring_trajectory"))
+    record_provenance(out_json.with_suffix(".provenance.json"), root=workspace_root(), config={},
+                      rows=selected_rows, additional_inputs=scoring_inputs)
 
     # DTG (geodesic stop->nearest view point) is reported under every
     # criterion, so the navmesh provider is always wired up; it only loads
@@ -440,11 +461,6 @@ def main() -> int:
     summary["runs_without_manifest_row"] = missing_row
     summary["l_source"] = args.l_source
 
-    out_json = args.out_json or (
-        args.runs_root / "mtu3d_replica_score.json"
-        if args.mtu3d_replica
-        else args.runs_root / "official_score.json"
-    )
     out_json.write_text(
         json.dumps({"summary": summary, "episodes": records}, indent=1, ensure_ascii=False)
         + "\n",

@@ -8,7 +8,50 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
 import time
+
+
+def record_simulator_provenance(session, dataset_config, dataset_navmesh, initially_loaded):
+    """Record each distinct simulator configuration once per sweep."""
+    output = os.environ.get("SUPERNAV_SIMULATOR_PROVENANCE_FILE")
+    if not output:
+        return
+    pathfinder = session.simulator.pathfinder
+    settings = getattr(pathfinder, "nav_mesh_settings", None) if pathfinder.is_loaded else None
+    names = (
+        "cell_size", "cell_height", "agent_height", "agent_radius", "agent_max_climb",
+        "agent_max_slope", "region_min_size", "region_merge_size", "edge_max_len",
+        "edge_max_error", "verts_per_poly", "detail_sample_dist", "detail_sample_max_error",
+        "filter_low_hanging_obstacles", "filter_ledge_spans", "filter_walkable_low_height_spans",
+        "include_static_objects",
+    )
+    mesh = Path(dataset_navmesh).resolve() if dataset_navmesh else None
+    mesh_stat = mesh.stat() if mesh and mesh.is_file() else None
+    agent = session.simulator.get_agent(session.agent_id)
+    record = {
+        "scene": session.scene,
+        "python": sys.executable,
+        "dataset_config": dataset_config, "dataset_navmesh": dataset_navmesh,
+        "resolved_navmesh": str(mesh) if mesh else None,
+        "navmesh_file": {"size_bytes": mesh_stat.st_size, "mtime_ns": mesh_stat.st_mtime_ns} if mesh_stat else None,
+        "pathfinder_loaded_at_creation": bool(initially_loaded),
+        "pathfinder_loaded": bool(pathfinder.is_loaded),
+        "loaded_navmesh_settings": {name: getattr(settings, name) for name in names if hasattr(settings, name)},
+        "simulator_settings": session.settings,
+        "actions": {str(name): {"name": spec.name, "amount": getattr(spec.actuation, "amount", None)}
+                    for name, spec in agent.agent_config.action_space.items()},
+    }
+    path = Path(output)
+    normalized = json.loads(json.dumps(record, default=str))
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            previous = json.loads(line)
+            if previous.get("configuration") == normalized:
+                return
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"first_session_id": session.session_id,
+                                 "configuration": normalized}) + "\n")
 
 
 def _append(session, action: str, position=None, **extra) -> None:
