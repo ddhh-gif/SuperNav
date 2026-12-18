@@ -32,7 +32,7 @@ def _merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
-def _load(path: Path, stack: tuple[Path, ...]) -> dict[str, Any]:
+def _load(path: Path, stack: tuple[Path, ...], source_paths: list[Path] | None = None) -> dict[str, Any]:
     path = (resolve_asset_path(path, base=Path.cwd()) or path).resolve()
     if path in stack:
         chain = " -> ".join(str(item) for item in (*stack, path))
@@ -43,6 +43,8 @@ def _load(path: Path, stack: tuple[Path, ...]) -> dict[str, Any]:
         raise ExperimentConfigError(f"Cannot load experiment config {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ExperimentConfigError(f"Experiment config root must be an object: {path}")
+    if source_paths is not None:
+        source_paths.append(path)
 
     parents = data.pop("extends", [])
     if isinstance(parents, str):
@@ -58,15 +60,15 @@ def _load(path: Path, stack: tuple[Path, ...]) -> dict[str, Any]:
         parent_path = Path(parent).expanduser()
         if not parent_path.is_absolute():
             parent_path = path.parent / parent_path
-        merged = _merge(merged, _load(parent_path, (*stack, path)))
+        merged = _merge(merged, _load(parent_path, (*stack, path), source_paths))
     return _merge(merged, data)
 
 
-def load_experiment_config(path: str | Path) -> dict[str, Any]:
+def load_experiment_config(path: str | Path, *, source_paths: list[Path] | None = None) -> dict[str, Any]:
     """Compose and validate an experiment recipe."""
     from supernav.runtime.mcp import validate_mcp_config
 
-    config = _load(Path(path), ())
+    config = _load(Path(path), (), source_paths)
     validate_mcp_config(config.get("mcp") or {})
     environments = [("mcp.environment", (config.get("mcp") or {}).get("environment") or {})]
     for name, arm in (config.get("arms") or {}).items():

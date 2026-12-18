@@ -80,12 +80,26 @@ def run_workers(inputs, output, remaining, snapshot, config, reused=()):
         assignments["workers"][lane.name] = {
             "gpu": gpu, "prune_port": prune_port, "bridge_port": bridge_port, "task_ids": shard,
         }
+        external_inputs = [
+            inputs / "run.sh", inputs / "codex-table2", inputs / "prune-table2.py",
+            inputs / "official-scenes-root.txt", inputs / "scene-inputs.tsv",
+            inputs / "table2-inputs/run-settings.json", lane / "task-ids.txt",
+            inputs.parent / "activate-supernav15-server102-habitatgs033.sh",
+            inputs.parent / "activate-supernav15-server102.sh",
+        ]
+        for task_id in shard:
+            external_inputs.extend(inputs / "table2-inputs/episodes" / task_id / name
+                                   for name in ("prompt.txt", "AGENTS.md"))
         env = dict(
             os.environ,
             SUPERNAV_TABLE2_RUN_DIR=str(lane),
             PRUNE_PORT=str(prune_port),
             BRIDGE_PORT=str(bridge_port),
             HAB_BENCH_RELAY_BASE_URL=f"http://127.0.0.1:{prune_port}/v1",
+            SUPERNAV_PROVENANCE_INPUTS=json.dumps(
+                json.loads(os.environ.get("SUPERNAV_PROVENANCE_INPUTS", "[]"))
+                + [str(path) for path in external_inputs]
+            ),
         )
         with (lane / "run.log").open("x") as log:
             worker = subprocess.Popen(

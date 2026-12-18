@@ -218,9 +218,11 @@ class HabitatBackend:
                             scene_dataset_config_file=task.scene_config, spawn=task.spawn, **kwargs)
 
     def episode(self, *, root, config, task, run_dir, dry_run, live_context):
+        provenance = config.get("_provenance_file")
         return episode_bridge(root=root, config=config, port=config.get("bridge", {}).get("port", self.default_port),
                               log_path=run_dir.parent/"_bridge_logs"/(run_dir.name+".log"),
-                              dry_run=dry_run, live_context=live_context)
+                              dry_run=dry_run, live_context=live_context,
+                              provenance_path=Path(provenance).with_name("simulator.provenance.jsonl") if provenance else None)
 
     def collect(self, *, config, root, run_dir, task, args, result, events, session):
         session_id = session_id_from_events(events)

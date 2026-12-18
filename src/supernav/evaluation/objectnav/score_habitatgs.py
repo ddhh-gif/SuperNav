@@ -10,6 +10,8 @@ from supernav.evaluation.objectnav._habitatgs_v1 import aggregate, score_episode
 from supernav.evaluation.objectnav.habitatgs_data import (
     TASKS, asset_path, load_release, navmesh_name, read_json, sha256, verify_file, write_new,
 )
+from supernav.experiments.provenance import record_provenance
+from supernav.paths import workspace_root
 
 
 DEFAULT_PROTOCOL = "paper-table1"
@@ -87,6 +89,17 @@ def main() -> int:
     supplied = submissions.get("provenance", {})
     if supplied and any(supplied.get(k) != provenance[k] for k in ("episodes_sha256", "scene_manifest_sha256")):
         raise ValueError("submission and scoring dataset hashes differ")
+    submitted_ids = {row["episode_id"] for row in submissions["episodes"]}
+    scoring_inputs = [(args.submissions, "submissions"),
+                      (args.dataset_root / "manifest.json", "dataset_manifest"),
+                      (args.dataset_root / args.task / "v1/episodes.json", "evaluation_episodes"),
+                      (args.dataset_root / args.task / "v1/episode_v1.schema.json", "episode_schema"),
+                      (args.dataset_root / "scene-assets/v1/manifest.json", "asset_manifest")]
+    scoring_inputs.extend((asset_path(args.scene_root, name), "scoring_navmesh") for name in sorted({
+        navmesh_name(episode) for episode in episodes if episode["episode_id"] in submitted_ids
+    }))
+    record_provenance(args.output.with_suffix(".provenance.json"), root=workspace_root(), config={},
+                      additional_inputs=scoring_inputs)
     # No scene rendering or policy/model dependencies are needed for scoring.
     from supernav.backends.habitat.loader import prepare_simulator_import
     prepare_simulator_import()

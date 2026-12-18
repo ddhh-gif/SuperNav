@@ -149,10 +149,10 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
     def _cfg(self) -> "_ProxyConfig":
         return self.server.cfg  # type: ignore[attr-defined]
 
-    def _dump_request(self, body: bytes) -> None:
+    def _dump_request(self, body: bytes) -> Path | None:
         dump_dir = self._cfg.dump_dir
         if dump_dir is None:
-            return
+            return None
         with self._cfg.lock:
             self._cfg.request_seq += 1
             seq = self._cfg.request_seq
@@ -161,6 +161,7 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
             path.write_bytes(body)
         except OSError as exc:
             self._log(f"dump failed for {path}: {exc}")
+        return path
 
     def _handle(self) -> None:
         cfg = self._cfg
@@ -177,8 +178,9 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
 
         stats: Dict[str, int] = {}
         out_body = body
+        capture = None
         if body and self.command == "POST":
-            self._dump_request(body)
+            capture = self._dump_request(body)
             try:
                 payload = json.loads(body)
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -190,12 +192,17 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
                     placeholder=cfg.placeholder,
                 )
                 out_body = json.dumps(payload).encode("utf-8")
+            if capture is not None:
+                capture.with_suffix(".forwarded.json").write_bytes(out_body)
 
         sent = 0
         status = 0
         attempt = 0
         while True:
             attempt += 1
+            attempt_meta = capture.with_suffix(f".attempt-{attempt}.json") if capture else None
+            response_path = capture.with_suffix(f".attempt-{attempt}.response") if capture else None
+            metadata = {"path": path, "method": self.command, "attempt": attempt, "complete": False}
             try:
                 with cfg.client.stream(
                     self.command,
@@ -204,9 +211,15 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
                     content=out_body,
                 ) as resp:
                     status = resp.status_code
+                    metadata.update(status=status, content_type=resp.headers.get("content-type"))
+                    if attempt_meta:
+                        attempt_meta.write_text(json.dumps(metadata))
                     if self._should_retry(status, attempt, started):
                         retry_after = resp.headers.get("retry-after")
-                        resp.read()  # drain so the connection can be reused
+                        retry_body = resp.read()  # drain so the connection can be reused
+                        if response_path:
+                            response_path.write_bytes(retry_body)
+                            attempt_meta.write_text(json.dumps({**metadata, "complete": True, "retry": True}))
                         delay = _retry_delay(attempt, retry_after)
                         self._log(
                             f"{self.command} {self.path} -> {status} "
@@ -223,13 +236,24 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
                             continue
                         self.send_header(key, value)
                     self.end_headers()
-                    for chunk in resp.iter_bytes():
-                        if not chunk:
-                            continue
-                        self.wfile.write(chunk)
-                        self.wfile.flush()
-                        sent += len(chunk)
+                    capture_file = response_path.open("wb") if response_path else None
+                    try:
+                        for chunk in resp.iter_bytes():
+                            if not chunk:
+                                continue
+                            if capture_file:
+                                capture_file.write(chunk)
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                            sent += len(chunk)
+                    finally:
+                        if capture_file:
+                            capture_file.close()
+                    if attempt_meta:
+                        attempt_meta.write_text(json.dumps({**metadata, "complete": True}))
             except httpx.HTTPError as exc:
+                if attempt_meta:
+                    attempt_meta.write_text(json.dumps({**metadata, "error": type(exc).__name__}))
                 if self._should_retry(None, attempt, started):
                     delay = _retry_delay(attempt, None)
                     self._log(
@@ -254,6 +278,8 @@ class _PruneProxyHandler(BaseHTTPRequestHandler):
                 return
             except (BrokenPipeError, ConnectionError):
                 # Client went away mid-stream; nothing sensible left to do.
+                if attempt_meta:
+                    attempt_meta.write_text(json.dumps({**metadata, "error": "client_disconnected"}))
                 return
             break
         elapsed = time.monotonic() - started
@@ -297,7 +323,8 @@ class _ProxyConfig:
         self.retry_statuses = {
             int(s) for s in args.retry_statuses.split(",") if s.strip()
         }
-        self.dump_dir = Path(args.dump_dir) if args.dump_dir else None
+        table2_run = os.environ.get("SUPERNAV_TABLE2_RUN_DIR")
+        self.dump_dir = Path(args.dump_dir) if args.dump_dir else Path(table2_run) / "api-capture" if table2_run else None
         self.lock = threading.Lock()
         self.request_seq = 0
         # No read timeout: relay stalls (observed up to ~15 min) must pass
@@ -309,6 +336,11 @@ class _ProxyConfig:
         )
         if self.dump_dir is not None:
             self.dump_dir.mkdir(parents=True, exist_ok=True)
+            self.request_seq = max(
+                (int(path.stem.removeprefix("req_")) for path in self.dump_dir.glob("req_*.json")
+                 if path.stem.removeprefix("req_").isdigit()),
+                default=0,
+            )
 
 
 def main(argv: List[str] | None = None) -> int:

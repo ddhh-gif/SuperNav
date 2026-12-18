@@ -26,6 +26,7 @@ from supernav.runtime.config import (
 from supernav.runtime.instructions import agent_policy
 from supernav.experiments.arguments import add_config_arguments, select_config
 from supernav.experiments.config import load_experiment_config
+from supernav.experiments.provenance import current_code, record_provenance
 from supernav.experiments.deployment import deploy_task
 from supernav.evaluation.metrics import append_jsonl
 from supernav.runtime.skill_runtime import create_skill_snapshot, load_skill_snapshot
@@ -68,7 +69,8 @@ def _arg_mapping(args: argparse.Namespace, name: str) -> Dict[str, Any]:
 
 
 def run_one(args: argparse.Namespace) -> Dict[str, Any]:
-    cfg = load_experiment_config(args.config)
+    config_sources = []
+    cfg = load_experiment_config(args.config, source_paths=config_sources)
     args = copy.copy(args)
     metadata = deploy_task(cfg, _arg_mapping(args, "metadata"))
     args.metadata = json.dumps(metadata, ensure_ascii=False)
@@ -91,6 +93,17 @@ def run_one(args: argparse.Namespace) -> Dict[str, Any]:
     if run_dir.exists() and not args.overwrite:
         raise SystemExit(f"run already exists: {run_dir} (use --overwrite)")
     run_dir.mkdir(parents=True, exist_ok=True)
+    if not _arg_value(args, "provenance_file"):
+        args.provenance_file = str(run_dir / "provenance.json")
+        record_provenance(args.provenance_file, root=root, config=cfg, config_sources=config_sources,
+                          rows=[{**metadata, "scene_dataset_config_file": str(task.scene_config or "")}],
+                          skill_snapshot=_arg_value(args, "skill_snapshot_root"))
+    expected_code = load_json(args.provenance_file)["code"]
+    execution_code = current_code()
+    if (expected_code.get("commit") != execution_code.get("commit")
+            or execution_code.get("runtime_status")):
+        raise RuntimeError(f"Experiment code changed since {args.provenance_file}; start a new sweep")
+    cfg["_provenance_file"] = args.provenance_file
     write_json(run_dir / "experiment.resolved.json", cfg)
     write_json(run_dir / "task.resolved.json", {
         **metadata, "task_id": task.task_id, "slug": args.slug,
@@ -109,6 +122,7 @@ def run_one(args: argparse.Namespace) -> Dict[str, Any]:
     except BaseException as exc:
         path = run_dir / "run.json"
         payload = load_json(path) if path.is_file() else {"run_id": run_id, "backend": backend.name, "task_id": task.task_id}
+        payload.setdefault("provenance_file", _arg_value(args, "provenance_file"))
         payload.setdefault("terminal_status", "interrupted" if isinstance(exc, KeyboardInterrupt) else "execution_error")
         payload["error"] = f"{type(exc).__name__}: {exc}"
         write_json(path, payload)
@@ -225,6 +239,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
         "agent": agent.name,
         "model": model_cfg,
         "sweep_id": _arg_value(args, "sweep_id"),
+        "provenance_file": _arg_value(args, "provenance_file"),
         "skill": skill_summary,
     }
     if multi_goal_warning:

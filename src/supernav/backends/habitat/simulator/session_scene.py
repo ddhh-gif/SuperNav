@@ -12,7 +12,7 @@ from typing import Any, Dict, Mapping, MutableMapping, Optional
 
 import numpy as np
 
-from supernav.backends.habitat.primitive_trace import start_trace, stop_trace
+from supernav.backends.habitat.primitive_trace import record_simulator_provenance, start_trace, stop_trace
 
 from supernav.backends.habitat.simulator import sdk as habitat_sim
 from supernav.backends.habitat.simulator.configuration import default_settings, make_configuration, make_simulator
@@ -106,6 +106,7 @@ class HabitatAdapterSessionSceneMixin:
         self._apply_sensor_overrides(settings, sensor_cfg)
         sim = self._simulator_factory_with_third_person(settings)
         try:
+            initially_loaded = bool(getattr(getattr(sim, "pathfinder", None), "is_loaded", False))
             self._maybe_load_dataset_navmesh(
                 simulator=sim,
                 scene=scene,
@@ -133,6 +134,12 @@ class HabitatAdapterSessionSceneMixin:
             session.trajectory.append(initial_position)
             session.audit_trajectory.append(initial_position)
             start_trace(session, initial_position)
+            if os.environ.get("SUPERNAV_SIMULATOR_PROVENANCE_FILE"):
+                record_simulator_provenance(
+                    session, dataset_cfg_path,
+                    self._resolve_dataset_navmesh_path(dataset_cfg_path, scene) if dataset_cfg_path else None,
+                    initially_loaded,
+                )
 
             # Optionally load precomputed scene graph (room_object_scene_graph.json).
             # Reuses _resolve_dataset_navmesh_path to find the scene directory — this

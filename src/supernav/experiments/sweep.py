@@ -23,6 +23,7 @@ from supernav.runtime.config import (
 from supernav.experiments.deployment import deploy_task
 from supernav.experiments.arguments import add_config_arguments, select_config
 from supernav.experiments.config import load_experiment_config
+from supernav.experiments.provenance import record_provenance
 from supernav.runtime.skill_runtime import create_skill_snapshot, load_skill_snapshot
 from supernav.backends import BACKENDS, get_backend
 from supernav.backends.base import BridgeStartupError
@@ -103,7 +104,8 @@ def main() -> int:
         raise ValueError("--reps must be at least 1")
     if args.rep_start < 1:
         raise ValueError("--rep-start must be at least 1")
-    cfg = load_experiment_config(args.config)
+    config_sources = []
+    cfg = load_experiment_config(args.config, source_paths=config_sources)
     cfg["environment"] = dict(cfg.get("environment") or {})
     if args.backend:
         cfg["environment"]["backend"] = args.backend
@@ -189,6 +191,9 @@ def main() -> int:
         "rep_start": args.rep_start, "model_override": args.model,
         "codex_provider_override": args.codex_provider, "dry_run": args.dry_run,
     })
+    provenance_file = sweep_root / "provenance.json"
+    record_provenance(provenance_file, root=root, config=cfg, config_sources=config_sources,
+                      rows=rows, instructions=instructions_path, skill_snapshot=snapshot_root)
     total = len(rows) * len(arms) * args.reps
     print(
         f"[harness-dev] {len(rows)} instructions x {len(arms)} arms x {args.reps} reps = {total}"
@@ -234,6 +239,7 @@ def main() -> int:
                     skill_snapshot_root=snapshot_root,
                     skill_visibility_cache_dir=visibility_cache_dir,
                     sweep_id=sweep_id,
+                    provenance_file=str(provenance_file),
                 )
                 try:
                     result = run_one(ns)
