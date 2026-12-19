@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
 
@@ -18,6 +20,7 @@ from supernav.runtime.mcp import resolve_mcp_spec
 from supernav.runtime.instructions import agent_instructions as default_agent_instructions, agent_policy
 from supernav.runtime.config import write_json
 from supernav.runtime.codex_direct import direct_mcp_overrides, validate_direct_mcp_session
+from supernav.runtime.image_prune_proxy import filter_codex_request, filtered_responses_proxy
 from supernav.runtime.providers import configured_provider
 from supernav.runtime.streams import (
     _clean_tool_name,
@@ -38,7 +41,7 @@ def _effective_sandbox(project_dir: Path, agent_cfg: Mapping[str, Any]) -> Any:
     return agent_cfg.get("sandbox")
 
 
-from supernav.runtime.skill_runtime import copy_snapshot_skills
+from supernav.runtime.skill_runtime import load_skill_snapshot
 
 
 def canonicalize_codex(
@@ -503,14 +506,27 @@ class CodexAgent:
         project_dir.mkdir(parents=True, exist_ok=True)
         codex_home.mkdir(parents=True, exist_ok=True)
         snapshot_root = arm_cfg.get("_skill_snapshot_root")
+        skill_files: Dict[str, List[Path]] = {}
         if str(arm_cfg.get("skill_mode") or "").lower() == "native":
             if not snapshot_root:
                 raise ValueError("native skill arm requires a verified snapshot")
-            copy_snapshot_skills(
-                Path(str(snapshot_root)),
-                codex_home / "skills",
-                names=arm_cfg.get("skill_names"),
-            )
+            snapshot = load_skill_snapshot(Path(str(snapshot_root)))
+            available = {row["name"] for row in snapshot.manifest["skills"]}
+            names = arm_cfg.get("skill_names") or sorted(available)
+            if not set(names) <= available:
+                raise ValueError("selected skills must be present in the snapshot")
+            skills_dir = codex_home / "skills"
+            skills_dir.mkdir(exist_ok=True)
+            for name in names:
+                source = (snapshot.skills_root / name).resolve()
+                target = skills_dir / name
+                if not (target.is_symlink() and target.resolve() == source):
+                    if target.is_symlink():
+                        target.unlink()
+                    elif target.is_dir():
+                        shutil.rmtree(target)
+                    target.symlink_to(source, target_is_directory=True)
+                skill_files[name] = sorted(target.rglob("*.md"))
             (project_dir / NATIVE_SKILL_FULL_ACCESS_MARKER).write_text(
                 "Native Codex skills require shell-based read access on this host.\n",
                 encoding="utf-8",
@@ -528,6 +544,16 @@ class CodexAgent:
             else {}
         )
         env = dict(spec.environment)
+        tool_names = {
+            name.strip() for name in env.get("HAB_MCP_TOOL_WHITELIST", "").split(",")
+            if name.strip()
+        }
+        self._request_filter = partial(
+            filter_codex_request,
+            mcp_namespace="mcp__" + re.sub(r"[^A-Za-z0-9_]", "_", spec.name),
+            tool_names=tool_names or None,
+            skills=skill_files,
+        )
 
         source_home = Path(
             os.environ.get("CODEX_HOME", Path.home() / ".codex")
@@ -584,20 +610,48 @@ class CodexAgent:
         for key in sorted(env):
             lines.append(f"{key} = {_toml_value(env[key])}")
         generated_config = "\n".join(lines)
+
+        agent_instructions = default_agent_instructions(config, "codex")
         if arm_cfg.get("prompt_mode") == "minimal":
-            # Prevent repository/user instructions and unrelated capabilities from
-            # adding a second navigation policy to the controlled task prompt.
-            isolation = (
-                "[features]\napps = false\nplugins = false\nmulti_agent = false\n"
-                "memories = false\nskill_search = false\nview_image = false\n"
-                "browser_use = false\ncomputer_use = false\nimage_generation = false\n"
-                f"shell_tool = {str(native_skill).lower()}\n"
+            agent_instructions = ""
+        if native_skill:
+            skill_name = str(arm_cfg.get("skill_name") or "")
+            skill_path = codex_home / "skills" / skill_name / "SKILL.md"
+            agent_instructions += (
+                "Before any scene action, use Codex's native skill workflow: read the "
+                f"complete `{skill_path}` file. Read-only file access for this exact skill "
+                "bundle is allowed; do not use shell or files for scene perception or action.\n"
             )
-            # Runtime config can contain provider tables, so global keys must lead.
-            base_config = (
-                'project_doc_max_bytes = 0\nweb_search = "disabled"\n' + base_config
+            native_skill_path = skill_path
+        else:
+            native_skill_path = None
+        agent_instructions += agent_policy(
+            config,
+            native_skill_path=native_skill_path,
+            arm_cfg=arm_cfg,
+        )
+
+        # Never let Codex auto-load AGENTS.md or other project documents. The
+        # benchmark policy is passed explicitly as developer instructions.
+        runtime_prefix = (
+            "project_doc_max_bytes = 0\n"
+            'web_search = "disabled"\n'
+            "include_environment_context = false\n"
+        )
+        isolation = (
+            "[features]\napps = false\nplugins = false\nmulti_agent = false\n"
+            "memories = false\nskill_search = false\nview_image = false\n"
+            "browser_use = false\ncomputer_use = false\nimage_generation = false\n"
+            "goals = false\nskill_mcp_dependency_install = false\n"
+            f"shell_tool = {str(native_skill).lower()}\n"
+        )
+        generated_config = isolation + "\n" + generated_config
+        if agent_instructions:
+            runtime_prefix += (
+                f"developer_instructions = {_toml_value(agent_instructions)}\n"
             )
-            generated_config = isolation + "\n" + generated_config
+        # Runtime config can contain provider tables, so global keys must lead.
+        base_config = runtime_prefix + base_config
         config_text = (
             f"{base_config}\n\n{generated_config}\n"
             if base_config
@@ -632,25 +686,6 @@ class CodexAgent:
             except OSError:
                 shutil.copy2(source_auth, target_auth)
 
-        agent_instructions = default_agent_instructions(config, "codex")
-        if arm_cfg.get("prompt_mode") == "minimal":
-            agent_instructions = ""
-        if str(arm_cfg.get("skill_mode") or "").lower() == "native":
-            skill_name = str(arm_cfg.get("skill_name") or "")
-            skill_path = codex_home / "skills" / skill_name / "SKILL.md"
-            agent_instructions += (
-                "Before any scene action, use Codex's native skill workflow: read the "
-                f"complete `{skill_path}` file. Read-only file access for this exact skill "
-                "bundle is allowed; do not use shell or files for scene perception or action.\n"
-            )
-            native_skill_path = skill_path
-        else:
-            native_skill_path = None
-        agent_instructions += agent_policy(
-            config,
-            native_skill_path=native_skill_path,
-            arm_cfg=arm_cfg,
-        )
         (project_dir / "AGENTS.md").write_text(agent_instructions, encoding="utf-8")
         write_json(
             project_dir / "codex_project.json",
@@ -669,6 +704,43 @@ class CodexAgent:
             },
         )
         return project_dir
+
+    def _run_filtered(
+        self, command: List[str], *, project_dir: Path, env: Dict[str, str],
+        agent_cfg: Mapping[str, Any], timeout_s: int, stdout: Any, stderr: Any,
+    ) -> subprocess.CompletedProcess:
+        provider = getattr(self, "_provider", _codex_provider_metadata(_codex_provider_mode(agent_cfg), agent_cfg))
+        if provider.get("mode") == CODEX_PROVIDER_EXPERIMENT:
+            upstream = str(provider["base_url"])
+            route_key = f"model_providers.{provider['id']}.base_url"
+        else:
+            config = tomllib.loads((project_dir / ".codex_home/config.toml").read_text())
+            for index, argument in enumerate(command[:-1]):
+                if argument != "-c":
+                    continue
+                override = command[index + 1]
+                if override.startswith(("model_provider=", "openai_base_url=")):
+                    config.update(tomllib.loads(override))
+                elif override.startswith("model_providers."):
+                    providers = config.setdefault("model_providers", {})
+                    for name, values in tomllib.loads(override)["model_providers"].items():
+                        providers.setdefault(name, {}).update(values)
+            provider_id = str(config.get("model_provider") or "openai")
+            if provider_id == "openai":
+                route_key = "openai_base_url"
+                upstream = str(config.get(route_key) or env.get("OPENAI_BASE_URL") or "https://chatgpt.com/backend-api/codex")
+            else:
+                route_key = f"model_providers.{provider_id}.base_url"
+                upstream = str(config["model_providers"][provider_id]["base_url"])
+        with filtered_responses_proxy(upstream, self._request_filter) as local_url:
+            route_overrides = (
+                _provider_cli_overrides({**provider, "base_url": local_url})
+                if provider.get("mode") == CODEX_PROVIDER_EXPERIMENT
+                else ["-c", f"{route_key}={_toml_value(local_url)}"]
+            )
+            command[-1:-1] = [*route_overrides, "-c", "features.enable_request_compression=false"]
+            return subprocess.run(command, stdout=stdout, stderr=stderr, text=True,
+                                  timeout=timeout_s, cwd=str(project_dir), env=env)
 
     def validate_environment(self, *, agent_cfg: Mapping[str, Any]) -> None:
         environment = dict(os.environ)
@@ -756,13 +828,13 @@ class CodexAgent:
                 encoding="utf-8",
             ) as err,
         ):
-            proc = subprocess.run(
+            proc = self._run_filtered(
                 command,
+                project_dir=project_dir,
+                agent_cfg=agent_cfg,
                 stdout=out,
                 stderr=err,
-                text=True,
                 timeout=timeout_s,
-                cwd=str(project_dir),
                 env=env,
             )
         duration_s = time.monotonic() - start
@@ -871,13 +943,13 @@ class CodexAgentProfile(CodexAgent):
                 encoding="utf-8",
             ) as err,
         ):
-            proc = subprocess.run(
+            proc = self._run_filtered(
                 command,
+                project_dir=project_dir,
+                agent_cfg=agent_cfg,
                 stdout=out,
                 stderr=err,
-                text=True,
                 timeout=timeout_s,
-                cwd=str(project_dir),
                 env=env,
             )
         duration_s = time.monotonic() - start
