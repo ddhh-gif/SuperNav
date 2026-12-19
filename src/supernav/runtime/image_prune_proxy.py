@@ -323,8 +323,7 @@ class _ProxyConfig:
         self.retry_statuses = {
             int(s) for s in args.retry_statuses.split(",") if s.strip()
         }
-        table2_run = os.environ.get("SUPERNAV_TABLE2_RUN_DIR")
-        self.dump_dir = Path(args.dump_dir) if args.dump_dir else Path(table2_run) / "api-capture" if table2_run else None
+        self.dump_dir = Path(args.dump_dir) if args.dump_dir else None
         self.lock = threading.Lock()
         self.request_seq = 0
         # No read timeout: relay stalls (observed up to ~15 min) must pass
