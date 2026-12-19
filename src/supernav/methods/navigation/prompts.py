@@ -129,6 +129,8 @@ def _skill_text(arm_cfg: Mapping[str, Any], *, workspace_root: Path) -> str:
         backend = str(arm_cfg.get("_agent_backend") or "").strip().lower()
         if backend in {"codex", "codex_profile"}:
             load_action = f"explicitly use the native skill `/{skill_name}`"
+        elif backend == "pi":
+            load_action = f"use the `read` tool on `{skill_name}/SKILL.md`"
         elif backend == "kimi":
             load_action = f"invoke the native skill `/skill:{skill_name}`"
         elif backend == "opencode":

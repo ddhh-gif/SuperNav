@@ -7,11 +7,39 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import httpx
 
 from supernav.runtime.responses_agent import ResponsesAgent, record, request_response
+from supernav.runtime.skill_runtime import skill_read_tool
 from supernav.runtime.streams import tool_result_payload
+
+
+def _format_skills_prompt(skills: list[tuple[str, str, Path]]) -> str:
+    if not skills:
+        return ""
+    lines = [
+        "The following skills provide specialized instructions for specific tasks.",
+        "Use the read tool to load a skill's file when the task matches its description.",
+        "When a skill file references a relative path, resolve it against the skill "
+        "directory (parent of SKILL.md / dirname of the path) and use that absolute "
+        "path in tool commands.",
+        "",
+        "<available_skills>",
+    ]
+    for name, description, location in skills:
+        lines.extend(
+            [
+                "  <skill>",
+                f"    <name>{escape(name)}</name>",
+                f"    <description>{escape(description)}</description>",
+                f"    <location>{escape(str(location))}</location>",
+                "  </skill>",
+            ]
+        )
+    lines.append("</available_skills>")
+    return "\n".join(lines)
 
 
 def _retryable_stream_failure(response):
@@ -78,6 +106,27 @@ class PiAgent(ResponsesAgent):
         self.node = str(agent_cfg.get("node_command") or shutil.which("node") or runtime / "node/bin/node")
         self.modules = Path(agent_cfg.get("module_root") or runtime / "pi-agent").expanduser()
         self.thinking = str(agent_cfg.get("thinking_level") or "medium")
+        self.skill_catalog = ""
+        self.skill_read_tool = None
+        self.skill_files = {}
+        if str(arm_cfg.get("skill_mode") or "").lower() == "native":
+            snapshot = Path(arm_cfg["_skill_snapshot_root"])
+            manifest = json.loads((snapshot / "manifest.json").read_text(encoding="utf-8"))
+            descriptions = {row["name"]: row["description"] for row in manifest["skills"]}
+            names = list(dict.fromkeys([arm_cfg["skill_name"], *(arm_cfg.get("skill_names") or [])]))
+            missing = set(names) - descriptions.keys()
+            if missing:
+                raise ValueError(f"Selected skills missing from snapshot: {', '.join(sorted(missing))}")
+            directories = [snapshot / "skills" / name for name in names]
+            self.skill_read_tool, self.skill_files = skill_read_tool(
+                path for directory in directories for path in sorted(directory.rglob("*.md"))
+            )
+            self.skill_catalog = _format_skills_prompt(
+                [
+                    (name, descriptions[name], directory / "SKILL.md")
+                    for name, directory in zip(names, directories)
+                ]
+            )
         return run_dir
 
     async def _run_turns(self, client, base_url, model, prompt, schemas, tools, session, capture, events, deadline):
@@ -98,7 +147,9 @@ class PiAgent(ResponsesAgent):
         try:
             await send({
                 "baseUrl": base_url, "model": model, "prompt": prompt,
-                "tools": schemas, "thinking": self.thinking,
+                "tools": [*schemas, self.skill_read_tool] if self.skill_read_tool else schemas,
+                "skillCatalog": self.skill_catalog,
+                "thinking": self.thinking,
             })
             while line := await process.stdout.readline():
                 message = json.loads(line)
@@ -114,6 +165,22 @@ class PiAgent(ResponsesAgent):
                     })
                 elif kind == "tool":
                     name, arguments = message["name"], message["arguments"]
+                    if name == "read" and self.skill_files:
+                        path = arguments.get("path") if isinstance(arguments, dict) else None
+                        allowed = (
+                            isinstance(path, str)
+                            and set(arguments) == {"path"}
+                            and path in self.skill_files
+                        )
+                        text = (
+                            self.skill_files[path].read_text(encoding="utf-8")
+                            if allowed
+                            else "Read outside the skill bundle is not allowed."
+                        )
+                        record(events, "skill_read", name=name, input=arguments)
+                        record(events, "skill_result", name=name, content=text, isError=not allowed)
+                        await send({"content": [{"type": "text", "text": text}], "isError": not allowed})
+                        continue
                     if name not in tools:
                         raise ValueError(f"MCP call outside the active tool whitelist: {name}")
                     record(events, "tool_call", name=name, input=arguments)

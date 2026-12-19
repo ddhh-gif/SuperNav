@@ -12,6 +12,7 @@ from supernav.runtime.mcp import resolve_mcp_spec
 
 
 API_NAVIGATION_AGENTS = frozenset({"responses", "pi"})
+INLINE_SKILL_AGENTS = frozenset({"responses"})
 
 
 @dataclass

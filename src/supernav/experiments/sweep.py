@@ -8,7 +8,7 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from supernav.runtime.agents import API_NAVIGATION_AGENTS
+from supernav.runtime.agents import INLINE_SKILL_AGENTS
 from supernav.runtime.config import (
     csv_list,
     instruction_rows,
@@ -134,7 +134,7 @@ def main() -> int:
     native_arms = [
         name
         for name in arms
-        if cfg.get("agent") not in API_NAVIGATION_AGENTS
+        if cfg.get("agent") not in INLINE_SKILL_AGENTS
         and str(merged_arm(cfg, name).get("skill_mode") or "").lower() == "native"
     ]
     snapshot_root = None

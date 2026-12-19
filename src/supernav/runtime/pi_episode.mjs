@@ -63,6 +63,7 @@ try {
   }));
   const agent = new Agent({
     initialState: {
+      systemPrompt: setup.skillCatalog,
       tools,
       model: {
         id: setup.model,
@@ -73,8 +74,8 @@ try {
         reasoning: true,
         input: ["text", "image"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 128000,
-        maxTokens: 8192,
+        contextWindow: 258400,
+        maxTokens: 32768,
         compat: { supportsMaxOutputTokens: false, supportsLongCacheRetention: false },
       },
       thinkingLevel: setup.thinking,

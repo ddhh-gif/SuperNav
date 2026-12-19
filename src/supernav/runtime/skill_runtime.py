@@ -10,7 +10,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 try:
     import yaml
@@ -314,6 +314,23 @@ def load_skill_snapshot(snapshot_root: Path) -> SkillSnapshot:
     if _bundle_hash(actual) != manifest.get("snapshot_sha256"):
         raise ValueError("skill snapshot SHA256 does not match manifest")
     return SkillSnapshot(snapshot_root, skills_root, manifest_path, manifest)
+
+
+def skill_read_tool(paths: Iterable[Path]) -> tuple[dict[str, Any], dict[str, Path]]:
+    """Describe a read-only ``read`` tool for a run-local skill bundle."""
+    files = {str(Path(path)): Path(path) for path in paths}
+    return {
+        "type": "function",
+        "name": "read",
+        "description": "Read a complete whitelisted navigation skill or reference file.",
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "enum": sorted(files)}},
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    }, files
 
 
 def copy_snapshot_skills(

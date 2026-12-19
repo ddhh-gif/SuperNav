@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 from supernav.runtime.agents import (
     API_NAVIGATION_AGENTS,
+    INLINE_SKILL_AGENTS,
     get_agent_backend,
     mcp_env,
     run_agent,
@@ -152,7 +153,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
     skill_mode = str(arm_cfg.get("skill_mode") or "").strip().lower()
     if not skill_mode and arm_cfg.get("skill_file"):
         skill_mode = "prompt"
-    inline_skill = skill_mode == "native" and agent_name in API_NAVIGATION_AGENTS
+    inline_skill = skill_mode == "native" and agent_name in INLINE_SKILL_AGENTS
     if inline_skill:
         runtime_cfg = cfg.get("skill_runtime") or {}
         source_root = resolve_asset_path(runtime_cfg.get("root"), base=root)
@@ -310,7 +311,13 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
             run_payload["provider_error"] = str(exc)
             write_json(run_dir / "run.json", run_payload)
             raise
-    if skill_mode == "native" and not inline_skill:
+    if skill_mode == "native" and agent_name == "pi":
+        skill_summary["visibility"] = {
+            "status": "runtime_registered",
+            "backend": agent_name,
+            "skill_name": skill_summary["name"],
+        }
+    elif skill_mode == "native" and not inline_skill:
         runtime_cfg = cfg.get("skill_runtime", {})
         gate = str(runtime_cfg.get("visibility_gate") or "required").lower()
         if gate not in {"required", "off"}:
