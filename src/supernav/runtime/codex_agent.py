@@ -834,7 +834,7 @@ class CodexAgent:
                 agent_cfg=agent_cfg,
                 stdout=out,
                 stderr=err,
-                timeout=timeout_s,
+                timeout_s=timeout_s,
                 env=env,
             )
         duration_s = time.monotonic() - start
@@ -949,7 +949,7 @@ class CodexAgentProfile(CodexAgent):
                 agent_cfg=agent_cfg,
                 stdout=out,
                 stderr=err,
-                timeout=timeout_s,
+                timeout_s=timeout_s,
                 env=env,
             )
         duration_s = time.monotonic() - start
