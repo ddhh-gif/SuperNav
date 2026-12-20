@@ -241,7 +241,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
         model_cfg=model_cfg,
     )
     from supernav.runtime.providers import configured_provider
-    explicit_provider = configured_provider(agent_cfg)
+    explicit_provider = None if agent_name in {"codex", "codex_profile"} else configured_provider(agent_cfg)
     if explicit_provider:
         run_payload["model_provider"] = {
             key: explicit_provider[key]
