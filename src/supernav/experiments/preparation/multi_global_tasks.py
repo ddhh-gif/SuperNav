@@ -254,15 +254,14 @@ def build_configs(
         if "hab_nav_goals" not in default_arm["tool_whitelist"]:
             default_arm["tool_whitelist"].append("hab_nav_goals")
         config["arms"] = {"default": default_arm}
-        first_spawn = manifest["instructions"][0]["spawn"]
+        for row in manifest["instructions"]:
+            row["scene"] = scene_id
         config.update(
             {
                 "benchmark_profile": "global_task",
                 "output_dir": f"data/runs/multi_global_task/{scene_id}",
                 "instructions_file": str(manifest_path.resolve()),
-                "scene": scene_id,
                 "scene_dataset_config_file": str(dataset_config),
-                "spawn": copy.deepcopy(first_spawn),
             }
         )
         _write_json(manifest_path, manifest)

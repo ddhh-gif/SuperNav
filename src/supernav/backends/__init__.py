@@ -28,5 +28,5 @@ def backend_callable(name, member):
 
 
 def get_backend(config):
-    name = str(config.get("environment", {}).get("backend", "habitat"))
+    name = str(config["environment"]["backend"])
     return backend_callable(name, "implementation")()

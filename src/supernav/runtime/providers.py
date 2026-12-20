@@ -34,9 +34,9 @@ def client_model(agent_cfg: Mapping[str, Any], name: str | None) -> str | None:
     return name
 
 
-def kimi_provider_config(provider: Mapping[str, Any], model: str) -> str:
+def kimi_provider_config(provider: Mapping[str, Any], model: str, reasoning_effort: str) -> str:
     quote = json.dumps
-    protocol = str(provider.get("type") or "openai_responses")
+    protocol = provider["type"]
     if protocol not in {"openai", "openai_responses", "anthropic", "kimi"}:
         raise ValueError(f"unsupported Kimi provider protocol: {protocol}")
     alias = f"{provider['id']}/{model}"
@@ -46,14 +46,14 @@ def kimi_provider_config(provider: Mapping[str, Any], model: str) -> str:
         f"base_url = {quote(provider['base_url'])}",
         "# API credential and temporary model are injected only into the child environment.",
         f"[models.{quote(alias)}]", f"provider = {quote(provider['id'])}", f"model = {quote(model)}",
-        f"max_context_size = {int(provider.get('max_context_size', 200000))}",
+        f"max_context_size = {int(provider['max_context_size'])}",
         'capabilities = ["image_in", "tool_use", "thinking"]',
-        'support_efforts = ["low", "medium", "high"]', 'default_effort = "high"',
+        'support_efforts = ["low", "medium", "high"]', f"default_effort = {quote(reasoning_effort)}",
         "[loop_control]", "max_attempts_per_step = 1", "",
     ])
 
 
-def kimi_provider_environment(agent_cfg: Mapping[str, Any], model: str) -> dict[str, str]:
+def kimi_provider_environment(agent_cfg: Mapping[str, Any], model: str, reasoning_effort: str) -> dict[str, str]:
     """Kimi 0.41 supports KIMI_MODEL_* but not the newer api_key_env field."""
     provider = configured_provider(agent_cfg)
     if not provider:
@@ -62,9 +62,9 @@ def kimi_provider_environment(agent_cfg: Mapping[str, Any], model: str) -> dict[
     return {
         "KIMI_MODEL_NAME": model,
         "KIMI_MODEL_API_KEY": os.environ[provider["env_key"]],
-        "KIMI_MODEL_PROVIDER_TYPE": str(provider.get("type") or "openai_responses"),
+        "KIMI_MODEL_PROVIDER_TYPE": provider["type"],
         "KIMI_MODEL_BASE_URL": provider["base_url"],
-        "KIMI_MODEL_MAX_CONTEXT_SIZE": str(provider.get("max_context_size", 200000)),
+        "KIMI_MODEL_MAX_CONTEXT_SIZE": str(provider["max_context_size"]),
         "KIMI_MODEL_CAPABILITIES": "image_in,tool_use,thinking",
-        "KIMI_MODEL_THINKING_EFFORT": "high",
+        "KIMI_MODEL_THINKING_EFFORT": reasoning_effort,
     }

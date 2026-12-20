@@ -102,10 +102,11 @@ class PiAgent(ResponsesAgent):
             run_dir=run_dir, workspace_root=workspace_root, config=config, arm_cfg=arm_cfg,
             agent_cfg=agent_cfg, model_cfg=model_cfg,
         )
-        runtime = Path.home() / "runtime"
-        self.node = str(agent_cfg.get("node_command") or shutil.which("node") or runtime / "node/bin/node")
-        self.modules = Path(agent_cfg.get("module_root") or runtime / "pi-agent").expanduser()
-        self.thinking = str(agent_cfg.get("thinking_level") or "medium")
+        self.node = agent_cfg["node_command"]
+        self.modules = Path(agent_cfg["module_root"]).expanduser()
+        self.thinking = model_cfg["reasoning_effort"]
+        self.context_window = agent_cfg["context_window"]
+        self.max_tokens = agent_cfg["max_tokens"]
         self.skill_catalog = ""
         self.skill_read_tool = None
         self.skill_files = {}
@@ -150,6 +151,8 @@ class PiAgent(ResponsesAgent):
                 "tools": [*schemas, self.skill_read_tool] if self.skill_read_tool else schemas,
                 "skillCatalog": self.skill_catalog,
                 "thinking": self.thinking,
+                "contextWindow": self.context_window,
+                "maxTokens": self.max_tokens,
             })
             while line := await process.stdout.readline():
                 message = json.loads(line)

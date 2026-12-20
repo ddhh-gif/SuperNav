@@ -100,14 +100,20 @@ def run_agent(
 
 
 def selected_agent_config(config: Mapping[str, Any]) -> tuple[str, Dict[str, Any], Dict[str, Any]]:
-    agent_name = str(config.get("agent") or "opencode").strip()
+    agent_name = config.get("agent")
+    if not isinstance(agent_name, str) or not agent_name.strip():
+        raise ValueError("An explicit agent must be configured")
+    agent_name = agent_name.strip()
     agents = config.get("agents", {}) if isinstance(config.get("agents"), dict) else {}
     if agent_name not in agents:
         raise ValueError(f"config agent={agent_name!r} missing from agents dict")
     raw_agent_cfg = agents.get(agent_name, {})
     if not isinstance(raw_agent_cfg, dict):
         raise ValueError(f"agents.{agent_name} must be an object")
-    raw_model_cfg = config.get("model", {}) if isinstance(config.get("model"), dict) else {}
+    raw_model_cfg = config.get("model")
+    if not isinstance(raw_model_cfg, dict):
+        raise ValueError("An explicit model.name must be configured")
+    model_name(raw_model_cfg)
     return agent_name, dict(raw_agent_cfg), dict(raw_model_cfg)
 
 
@@ -145,12 +151,13 @@ def get_agent_backend(agent_name: str) -> HarnessAgent:
     )
 
 
-def model_name(model_cfg: Mapping[str, Any]) -> Optional[str]:
-    for key in ("name", "id", "model"):
-        value = model_cfg.get(key)
-        if value:
-            return str(value)
-    return None
+def model_name(model_cfg: Mapping[str, Any]) -> str:
+    value = model_cfg.get("name")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("An explicit model.name must be configured")
+    if "id" in model_cfg or "model" in model_cfg:
+        raise ValueError("Use only model.name to select the model")
+    return value.strip()
 
 
 def mcp_env(

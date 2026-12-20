@@ -132,12 +132,12 @@ def record_provenance(output, *, root, config, config_sources=(), rows=(), instr
                         (skill_snapshot, "skill_snapshot")):
         if value:
             files.tree(resolve_asset_path(value, base=root) or value, role)
-    datasets = {config.get("scene_dataset_config_file")}
     for row in rows:
-        datasets.add(row.get("scene_dataset_config_file"))
         files.add(row.get("source_episode"), "source_episode")
+        files.add(row.get("prompt_file"), "archived_prompt")
         files.add((row.get("ground_truth") or {}).get("source_episode"), "source_episode")
-    for dataset in sorted(value for value in datasets if value):
+    dataset = config.get("scene_dataset_config_file")
+    if dataset:
         files.scene_dataset(resolve_asset_path(dataset, base=root) or dataset)
 
     for agent in (config.get("agents") or {}).values():
@@ -145,16 +145,15 @@ def record_provenance(output, *, root, config, config_sources=(), rows=(), instr
             command = agent.get(key)
             if command:
                 files.add(shutil.which(command) or command, "agent_executable")
-    for key in ("SUPERNAV_HABITAT_PYTHON", "SUPERNAV_HABITAT_ROOT", "PYTHONPATH"):
-        for value in os.environ.get(key, "").split(os.pathsep):
-            files.add(value, key)
+    for key in ("python", "habitat_root"):
+        files.add((config.get("environment") or {}).get(key), f"environment.{key}")
     if config.get("agent") in {"codex", "codex_profile"}:
-        files.add(Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml", "codex_source_config")
+        agent = config["agents"][config["agent"]]
+        files.add(agent.get("auth_file"), "codex_auth_file")
     if config.get("agent") == "pi":
         agent = (config.get("agents") or {}).get("pi", {})
-        files.add(agent.get("node_command") or shutil.which("node") or Path.home() / "runtime/node/bin/node",
-                  "agent_executable")
-        module_root = Path(agent.get("module_root") or Path.home() / "runtime/pi-agent").expanduser()
+        files.add(agent["node_command"], "agent_executable")
+        module_root = Path(agent["module_root"]).expanduser()
         files.add(module_root / "package.json", "pi_package")
         files.add(module_root / "package-lock.json", "pi_dependencies")
         for name in ("pi-ai", "pi-agent-core"):

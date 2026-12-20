@@ -526,7 +526,7 @@ def _vector_changed(
 
 
 def _point_only_mode_enabled() -> bool:
-    return str(os.environ.get("HAB_VISUAL_POINT_POINT_ONLY", "")).strip().lower() in {
+    return str(os.environ["HAB_VISUAL_POINT_POINT_ONLY"]).strip().lower() in {
         "1",
         "true",
         "yes",
@@ -541,7 +541,7 @@ def _truthy_flag(value: Any) -> bool:
 
 
 def _geo_based_executor_mode_enabled(payload: Mapping[str, Any] | None = None) -> bool:
-    if _truthy_flag(os.environ.get(_GEO_BASED_EXECUTOR_ENV, "")):
+    if _truthy_flag(os.environ[_GEO_BASED_EXECUTOR_ENV]):
         return True
     return payload is not None and _truthy_flag(payload.get("geo_based_executor"))
 

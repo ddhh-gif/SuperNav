@@ -114,7 +114,7 @@ def build_configs(
         manifest = {
             "source": str(tasks_path),
             "instructions": [
-                _instruction_row(task, scene_data, tasks_path)
+                {**_instruction_row(task, scene_data, tasks_path), "scene": scene_id}
                 for task in tasks
                 if isinstance(task, dict)
             ],
@@ -132,13 +132,7 @@ def build_configs(
                 "benchmark_profile": "global_task",
                 "output_dir": f"data/runs/global_task/{scene_id}",
                 "instructions_file": str(manifest_path.resolve()),
-                "scene": scene_id,
                 "scene_dataset_config_file": str(dataset_config),
-                "spawn": {
-                    "start_position": scene_data["default_start_position"],
-                    "yaw": float(scene_data.get("default_start_yaw", 0.0)),
-                    "sensor_height": 1.2,
-                },
             }
         )
         _write_json(manifest_path, manifest)

@@ -8,10 +8,10 @@
 2. 适配本机的运行配置，包括模型、凭证、路径和服务。
 3. 任务指令或清单，以及对应的场景、初始位姿和目标。
 
-GT 按所选方法或评分要求提供。通过 `supernav config list` 查看模板。
-可以使用 `--experiment <name>` 配合环境设置和 CLI 选项，也可以将覆盖配置保存到
-忽略提交的 `local/`，再用 `--config <path>` 运行。通过覆盖中的 `instructions_file`
-或 `--instructions /path/to/tasks.json` 选择自备任务清单。
+GT 按评分要求提供。通过 `supernav config list` 查看模板。
+填写一份完整 JSON 后运行 `supernav run --config /path/to/experiment.json`。
+单条运行使用 `supernav run-one --config /path/to/experiment.json`，
+并在 selection 中明确选择一条任务和一个 arm。
 `benchmarks/` 提供通用提示模板。
 
 | 示例配方 | 用途 |
@@ -20,14 +20,7 @@ GT 按所选方法或评分要求提供。通过 `supernav config list` 查看�
 | `habitat-learned-executor` | 使用学习型局部策略和原生 Skills 的 Habitat 导航；需部署策略服务 |
 | `ai2thor-primitive` | 使用原子动作的 AI2-THOR 需求驱动导航 |
 
-每个配方只有一个 `default` arm，可省略 `--arms` 或使用 `--arms default`。
-可复用方法片段为 `methods/geo-based-executor.json`、
-`methods/learned-executor.json` 和 `methods/primitive.json`。
-
-所有内置配方使用共享片段
-[`models/gpt-6-astra-medium.json`](models/gpt-6-astra-medium.json)：
-模型为 `gpt-6-astra`，推理设置为 `medium`。凭证保存在环境变量或本机客户端配置中。
-
-组合规则、外部任务输入、本机路径和运行示例见
-[实验配置指南](../docs/release/zh/configuration.md)，或浏览
-[发布文档](../docs/release/zh/README.md)。
+实验 JSON 唯一确定模型名、推理等级、API、凭证引用、超时、工具白名单、
+Skills、图像历史、场景资产、硬件和任务选择。任务清单只描述 scene ID、初始位姿、
+Prompt 和目标。旧任务清单须一次性移除 scene_dataset_config_file。
+缺失必填字段、重复配置键和继承配置均报错。凭证通过 auth_file 或 provider.env_key 引用。

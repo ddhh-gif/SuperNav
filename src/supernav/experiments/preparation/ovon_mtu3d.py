@@ -100,7 +100,6 @@ def build_rows(
                     "slug": f"{category}-{scene_hash}-{ep_id}".lower().replace(" ", "_"),
                     "text": f"Find and approach a {category}.",
                     "scene": scene_hash,
-                    "scene_dataset_config_file": scene_dataset_config,
                     "spawn": {
                         "start_position": [float(v) for v in ep["start_position"]],
                         "start_rotation": [float(v) for v in ep["start_rotation"]],

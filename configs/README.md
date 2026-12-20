@@ -9,11 +9,11 @@ prepare:
 2. A configuration adapted to your machine: model, credentials, paths, and services.
 3. Task instructions or a manifest with the matching scenes, spawn poses, and goals.
 
-Provide GT when required by the selected method or scoring procedure. Discover
-templates with `supernav config list`. Run with `--experiment <name>` plus your
-environment settings and CLI options, or save an ignored `local/` overlay and
-run with `--config <path>`. Set `instructions_file` in the overlay or pass
-`--instructions /path/to/tasks.json` to select your task manifest.
+Provide GT when required by the selected scoring procedure. Discover templates
+with `supernav config list`. Fill all required fields in one complete JSON file.
+Run with `supernav run --config /path/to/experiment.json`.
+For a single episode, use `supernav run-one --config /path/to/experiment.json`
+with exactly one task and arm in `selection`.
 `benchmarks/` provides general prompt templates.
 
 | Example recipe | Purpose |
@@ -22,15 +22,9 @@ run with `--config <path>`. Set `instructions_file` in the overlay or pass
 | `habitat-learned-executor` | Habitat navigation with a learned local policy and native Skills; requires a policy service |
 | `ai2thor-primitive` | AI2-THOR demand-driven navigation with primitive actions |
 
-Each recipe has one `default` arm. Omit `--arms` or use `--arms default`.
-Reusable method fragments are `methods/geo-based-executor.json`,
-`methods/learned-executor.json`, and `methods/primitive.json`.
-
-All bundled recipes use the shared
-[`models/gpt-6-astra-medium.json`](models/gpt-6-astra-medium.json) fragment:
-model `gpt-6-astra` with `medium` reasoning. Keep credentials in environment
-variables or local client configuration.
-
-See the [experiment configuration guide](../docs/release/en/configuration.md)
-for composition rules, external task inputs, local paths, and running examples,
-or browse the [release documentation](../docs/release/en/README.md).
+The supplied file owns model.name, reasoning effort, provider, authentication
+reference, timeout, tool whitelist, skills, image history, scene dataset,
+hardware and selection. Task manifests contain scene IDs, poses, prompts and
+goals. Remove scene_dataset_config_file from legacy task rows.
+Incomplete fields, duplicate keys and inheritance are rejected. Credentials are
+referenced by auth_file or provider.env_key.

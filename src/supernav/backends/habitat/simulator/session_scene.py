@@ -107,10 +107,11 @@ class HabitatAdapterSessionSceneMixin:
         sim = self._simulator_factory_with_third_person(settings)
         try:
             initially_loaded = bool(getattr(getattr(sim, "pathfinder", None), "is_loaded", False))
-            self._maybe_load_dataset_navmesh(
+            loaded_navmesh = self._maybe_load_dataset_navmesh(
                 simulator=sim,
                 scene=scene,
                 dataset_cfg_path=dataset_cfg_path,
+                recompute=bool(settings["default_agent_navmesh"]),
             )
             observation = sim.reset()
 
@@ -137,7 +138,7 @@ class HabitatAdapterSessionSceneMixin:
             if os.environ.get("SUPERNAV_SIMULATOR_PROVENANCE_FILE"):
                 record_simulator_provenance(
                     session, dataset_cfg_path,
-                    self._resolve_dataset_navmesh_path(dataset_cfg_path, scene) if dataset_cfg_path else None,
+                    loaded_navmesh,
                     initially_loaded,
                 )
 
@@ -716,40 +717,23 @@ class HabitatAdapterSessionSceneMixin:
         simulator: habitat_sim.Simulator,
         scene: str,
         dataset_cfg_path: Optional[str],
-    ) -> None:
-        if dataset_cfg_path is None:
-            return
-
+        recompute: bool,
+    ) -> Optional[str]:
         pathfinder = getattr(simulator, "pathfinder", None)
-        if pathfinder is None or getattr(pathfinder, "is_loaded", False):
-            return
+        if recompute:
+            if pathfinder is None or not pathfinder.is_loaded:
+                raise HabitatAdapterError("Requested NavMesh recomputation did not produce a loaded mesh")
+            return None
+        if not dataset_cfg_path or pathfinder is None:
+            raise HabitatAdapterError("An explicit dataset NavMesh is required")
 
         navmesh_path = self._resolve_dataset_navmesh_path(dataset_cfg_path, scene)
-        if navmesh_path is None:
-            return
-
-        load_nav_mesh = getattr(pathfinder, "load_nav_mesh", None)
-        if not callable(load_nav_mesh):
-            self._logger.warning(
-                "Dataset navmesh path resolved but pathfinder cannot load navmesh: scene=%s navmesh=%s",
-                scene,
-                navmesh_path,
-            )
-            return
-
-        load_nav_mesh(navmesh_path)
-        if getattr(pathfinder, "is_loaded", False):
-            self._logger.info(
-                "Loaded dataset navmesh scene=%s navmesh=%s",
-                scene,
-                navmesh_path,
-            )
-        else:
-            self._logger.warning(
-                "Failed to load dataset navmesh scene=%s navmesh=%s",
-                scene,
-                navmesh_path,
-            )
+        if not navmesh_path:
+            raise HabitatAdapterError(f"No NavMesh for scene {scene} in {dataset_cfg_path}")
+        if not pathfinder.load_nav_mesh(navmesh_path) or not pathfinder.is_loaded:
+            raise HabitatAdapterError(f"Failed to load configured NavMesh: {navmesh_path}")
+        self._logger.info("Loaded dataset navmesh scene=%s navmesh=%s", scene, navmesh_path)
+        return navmesh_path
 
     def _get_available_actions(self, session: _Session) -> Dict[str, Dict[str, Any]]:
         action_space = (

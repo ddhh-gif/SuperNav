@@ -52,7 +52,7 @@ def ensure_backend_subagent(
                 description=description,
                 body=body,
                 temperature=temperature,
-                model=str(backend_cfg.get("model") or model_name(model_cfg) or ""),
+                model=str(backend_cfg["model"]),
                 reasoning_effort=backend_cfg.get("reasoningEffort"),
             ),
             encoding="utf-8",
@@ -66,14 +66,8 @@ def ensure_backend_subagent(
             _render_codex_subagent(
                 name=agent_name,
                 description=description,
-                model=str(
-                    backend_cfg.get("model")
-                    or model_name(model_cfg)
-                    or "gpt-5.3-codex-spark"
-                ),
-                reasoning_effort=str(
-                    backend_cfg.get("model_reasoning_effort") or "medium"
-                ),
+                model=str(backend_cfg["model"]),
+                reasoning_effort=str(backend_cfg["model_reasoning_effort"]),
                 developer_instructions=str(
                     backend_cfg.get("developer_instructions") or _default_codex_developer_instructions(body)
                 ),

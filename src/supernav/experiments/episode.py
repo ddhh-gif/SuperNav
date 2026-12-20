@@ -20,21 +20,17 @@ from supernav.runtime.config import (
     load_json,
     merged_arm,
     resolve_prompts_dir,
-    repo_root_from_here,
     resolve_path,
     write_json,
 )
 from supernav.runtime.instructions import agent_policy
-from supernav.experiments.arguments import add_config_arguments, select_config
-from supernav.experiments.config import load_experiment_config
-from supernav.experiments.provenance import current_code, record_provenance, runtime_changes
-from supernav.experiments.deployment import deploy_task
+from supernav.experiments.provenance import current_code, runtime_changes
 from supernav.evaluation.metrics import append_jsonl
-from supernav.runtime.skill_runtime import create_skill_snapshot, load_skill_snapshot
+from supernav.runtime.skill_runtime import load_skill_snapshot
 from supernav.runtime.skill_visibility import probe_skill_visibility, write_visibility_report
 from supernav.runtime.timing_summary import generate_timing_summary_artifacts
 from supernav.paths import resolve_asset_path
-from supernav.backends import BACKENDS, get_backend
+from supernav.backends import get_backend
 from supernav.paths import asset_root
 
 
@@ -69,24 +65,14 @@ def _arg_mapping(args: argparse.Namespace, name: str) -> Dict[str, Any]:
     return {}
 
 
-def run_one(args: argparse.Namespace) -> Dict[str, Any]:
-    config_sources = []
-    cfg = load_experiment_config(args.config, source_paths=config_sources)
-    args = copy.copy(args)
-    metadata = deploy_task(cfg, _arg_mapping(args, "metadata"))
-    args.metadata = json.dumps(metadata, ensure_ascii=False)
-    if not _arg_value(args, "scene_dataset_config_file") and metadata.get("scene_dataset_config_file"):
-        args.scene_dataset_config_file = metadata["scene_dataset_config_file"]
-    environment = dict(cfg.get("environment") or {})
-    if _arg_value(args, "backend"):
-        environment["backend"] = args.backend
-    cfg["environment"] = environment
+def run_one(args: argparse.Namespace, *, config: dict) -> Dict[str, Any]:
+    cfg = copy.deepcopy(config)
+    metadata = _arg_mapping(args, "metadata")
     backend = get_backend(cfg)
-    bridge = dict(cfg.get("bridge") or {})
-    bridge["port"] = _arg_value(args, "bridge_port") if _arg_value(args, "bridge_port") is not None else bridge.get("port", backend.default_port)
-    cfg["bridge"] = bridge
-    root = resolve_path(cfg.get("workspace_root", "."), base=repo_root_from_here()) or repo_root_from_here()
-    out_root = resolve_path(_arg_value(args, "output_dir") or cfg.get("output_dir", "data/runs/main"), base=root)
+    root = Path(cfg["workspace_root"]).expanduser().resolve()
+    out_root = resolve_path(cfg["output_dir"], base=root)
+    if cfg.get("separate_arm_outputs"):
+        out_root = out_root / args.arm
     arm_cfg = merged_arm(cfg, args.arm)
     task = backend.prepare_task(cfg, args, arm_cfg, root)
     run_id = args.run_id or make_run_id(args.arm, args.slug, args.rep, task.task_id)
@@ -94,11 +80,6 @@ def run_one(args: argparse.Namespace) -> Dict[str, Any]:
     if run_dir.exists() and not args.overwrite:
         raise SystemExit(f"run already exists: {run_dir} (use --overwrite)")
     run_dir.mkdir(parents=True, exist_ok=True)
-    if not _arg_value(args, "provenance_file"):
-        args.provenance_file = str(run_dir / "provenance.json")
-        record_provenance(args.provenance_file, root=root, config=cfg, config_sources=config_sources,
-                          rows=[{**metadata, "scene_dataset_config_file": str(task.scene_config or "")}],
-                          skill_snapshot=_arg_value(args, "skill_snapshot_root"))
     expected_code = load_json(args.provenance_file)["code"]
     execution_code = current_code()
     if (expected_code.get("commit") != execution_code.get("commit")
@@ -132,16 +113,6 @@ def run_one(args: argparse.Namespace) -> Dict[str, Any]:
 
 def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id, session):
     agent_name, agent_cfg, model_cfg = selected_agent_config(cfg)
-    model_override = _arg_value(args, "model", None)
-    if model_override:
-        model_cfg = dict(model_cfg)
-        model_cfg["name"] = str(model_override)
-    provider_override = _arg_value(args, "codex_provider", None)
-    if provider_override:
-        if agent_name not in {"codex", "codex_profile"}:
-            raise ValueError("--codex-provider requires a Codex agent backend")
-        agent_cfg = dict(agent_cfg)
-        agent_cfg["provider_mode"] = str(provider_override)
     agent = get_agent_backend(agent_name)
     arm_cfg["_agent_backend"] = agent_name
     task_id, scene, scene_cfg = task.task_id, task.scene, task.scene_config
@@ -150,9 +121,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
     row_metadata = _arg_mapping(args, "metadata")
     multi_goal_warning = task.warning
     skill_summary: Dict[str, Any] = {"mode": "none"}
-    skill_mode = str(arm_cfg.get("skill_mode") or "").strip().lower()
-    if not skill_mode and arm_cfg.get("skill_file"):
-        skill_mode = "prompt"
+    skill_mode = arm_cfg["skill_mode"]
     inline_skill = skill_mode == "native" and agent_name in INLINE_SKILL_AGENTS
     if inline_skill:
         runtime_cfg = cfg.get("skill_runtime") or {}
@@ -165,18 +134,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
         runtime_cfg = cfg.get("skill_runtime")
         if not isinstance(runtime_cfg, dict):
             raise ValueError("native skill arm requires config.skill_runtime")
-        supplied_snapshot = _arg_value(args, "skill_snapshot_root")
-        if supplied_snapshot:
-            snapshot = load_skill_snapshot(Path(str(supplied_snapshot)))
-        else:
-            source_root = resolve_asset_path(runtime_cfg.get("root"), base=root)
-            if source_root is None:
-                raise ValueError("skill_runtime.root is required for native skill arms")
-            snapshot = create_skill_snapshot(
-                source_root,
-                run_root=run_dir,
-                skill_set_id=str(runtime_cfg.get("skill_set_id") or "bench-native"),
-            )
+        snapshot = load_skill_snapshot(Path(args.skill_snapshot_root))
         skill_name = str(arm_cfg.get("skill_name") or "").strip()
         skill_rows = snapshot.manifest.get("skills", [])
         selected = next(
@@ -199,11 +157,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
             "snapshot_root": str(snapshot.snapshot_root),
             "manifest": dict(snapshot.manifest),
             "visibility": None,
-            "sandbox_override": (
-                "danger-full-access"
-                if agent_name in {"codex", "codex_profile"}
-                else None
-            ),
+            "sandbox": agent_cfg.get("sandbox"),
         }
     elif skill_mode == "prompt":
         skill_summary = {
@@ -272,7 +226,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
                 "LocateAnything warm-up blocked the run: "
                 f"{warmup.get('error') or warmup.get('status')}"
             )
-    timeout_s = int(args.timeout_s or agent_cfg.get("timeout_s", 1800))
+    timeout_s = int(agent_cfg["timeout_s"])
     write_json(run_dir / "execution.resolved.json", {
         "agent": agent_name, "agent_config": agent_cfg, "model": model_cfg,
         "arm": args.arm, "arm_config": arm_cfg, "dry_run": bool(args.dry_run),
@@ -319,7 +273,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
         }
     elif skill_mode == "native" and not inline_skill:
         runtime_cfg = cfg.get("skill_runtime", {})
-        gate = str(runtime_cfg.get("visibility_gate") or "required").lower()
+        gate = runtime_cfg["visibility_gate"]
         if gate not in {"required", "off"}:
             raise ValueError(
                 "skill_runtime.visibility_gate must be 'required' or 'off'"
@@ -351,7 +305,7 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
                 skill_name=str(skill_summary["name"]),
                 description=str(skill_summary["description"]),
                 agent_cfg=agent_cfg,
-                timeout_s=int(runtime_cfg.get("visibility_timeout_s") or 30),
+                timeout_s=int(runtime_cfg["visibility_timeout_s"]),
             )
             write_visibility_report(cache_path, visibility)
         skill_summary["visibility"] = visibility
@@ -449,60 +403,9 @@ def _execute(args, cfg, backend, task, arm_cfg, root, out_root, run_dir, run_id,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run one portable benchmark episode.")
-    add_config_arguments(parser)
-    parser.add_argument("--backend", choices=BACKENDS, default=None)
-    parser.add_argument("--arm", required=True)
-    parser.add_argument("--slug", required=True)
-    parser.add_argument("--instruction", required=True)
-    parser.add_argument("--rep", default=None)
-    parser.add_argument("--run-id", default=None)
-    parser.add_argument("--task-id", default=None)
-    parser.add_argument("--scene", default=None)
-    parser.add_argument("--scene-dataset-config-file", default=None)
-    parser.add_argument(
-        "--spawn", default=None, help="JSON object overriding config.spawn"
-    )
-    parser.add_argument(
-        "--metadata", default=None, help="JSON object with task metadata"
-    )
-    parser.add_argument(
-        "--ground-truth", default=None, help="JSON object copied to artifacts"
-    )
-    parser.add_argument("--timeout-s", type=int, default=None)
-    parser.add_argument("--output-dir", default=None)
-    parser.add_argument(
-        "--bridge-port",
-        type=int,
-        default=None,
-        help="Override config.bridge.port for this run without modifying the config.",
-    )
-    parser.add_argument(
-        "--model",
-        default=None,
-        help="Override config.model.name for this run without modifying the config.",
-    )
-    parser.add_argument(
-        "--codex-provider",
-        choices=("experiment", "user"),
-        default=None,
-        help=(
-            "Codex API provider mode. Defaults to the isolated experiment relay; "
-            "use 'user' to inherit the normal Codex provider and auth."
-        ),
-    )
-    parser.add_argument("--skill-snapshot-root", default=None, help=argparse.SUPPRESS)
-    parser.add_argument(
-        "--skill-visibility-cache-dir", default=None, help=argparse.SUPPRESS
-    )
-    parser.add_argument("--sweep-id", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--overwrite", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
-    select_config(args, parser)
-    result = run_one(args)
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 1 if (result.get("metrics") or {}).get("returncode", 0) else 0
+    from supernav.experiments.sweep import main as sweep_main
+
+    return sweep_main(single=True)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
-_PATH_FIELDS = frozenset({"source_episode", "scene_dataset_config_file"})
+_PATH_FIELDS = frozenset({"source_episode", "prompt_file"})
 
 
 def deploy_task(config: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
@@ -46,7 +46,4 @@ def deploy_task(config: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, 
             return [visit(item) for item in value]
         return copy.deepcopy(value)
 
-    result = visit(dict(row))
-    if deployment.get("scene_dataset_config_file"):
-        result["scene_dataset_config_file"] = bind(deployment["scene_dataset_config_file"])
-    return result
+    return visit(dict(row))

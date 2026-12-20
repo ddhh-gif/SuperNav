@@ -1,12 +1,17 @@
 {
-  "extends": [
-    "../agents/codex-user.json",
-    "../models/gpt-6-astra-medium.json",
-    "../backends/ai2thor.json",
-    "../methods/primitive.json"
-  ],
   "workspace_root": ".",
-  "output_dir": "data/runs/ai2thor-primitive",
+  "output_dir": null,
   "instructions_file": null,
-  "prompts_dir": "configs/benchmarks/main/prompts"
+  "environment": {"backend": "ai2thor", "views": "four", "gpu": null},
+  "benchmark_profile": "standard",
+  "prompts_dir": "configs/benchmarks/main/prompts",
+  "agent_instructions": null,
+  "agent_policy": null,
+  "agent": "codex",
+  "model": {"name": null, "reasoning_effort": null},
+  "agents": {"codex": {"command": null, "provider_mode": null, "provider": {"id": null, "base_url": null}, "auth_file": null, "timeout_s": null, "sandbox": null, "approval": null, "mcp_tools_approval": null, "mcp_startup_timeout_s": null, "mcp_tool_timeout_s": null, "skip_git_repo_check": null, "image_history": {"keep_latest_items": null, "retry_max": null, "retry_budget_s": null, "retry_statuses": null, "web_proxy": null}}},
+  "bridge": {"host": null, "port": null, "per_episode": null, "startup_timeout_s": null},
+  "mcp": {},
+  "arms": {"default": {"movement": "primitive", "skill_mode": "none", "prompt_mode": "full", "tool_whitelist": []}},
+  "selection": {"arms": ["default"], "task_ids": [], "reps": null, "rep_start": null, "include_hard": null, "sweep_id": null}
 }

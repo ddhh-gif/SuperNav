@@ -43,7 +43,7 @@ def probe_skill_visibility(
     skill_name: str,
     description: str,
     agent_cfg: Mapping[str, Any],
-    timeout_s: int = 30,
+    timeout_s: int,
 ) -> dict[str, Any]:
     """Use the client's native discovery surface and require the run-local path."""
     backend = backend.lower()
@@ -54,7 +54,7 @@ def probe_skill_visibility(
         expected = home / "skills" / skill_name / "SKILL.md"
         env["CODEX_HOME"] = str(home)
         command = [
-            str(agent_cfg.get("command") or "codex"),
+            agent_cfg["command"],
             "debug",
             "prompt-input",
             f"Use /{skill_name}.",
@@ -72,9 +72,9 @@ def probe_skill_visibility(
         )
         if configured_provider(agent_cfg):
             meta = json.loads((project_dir / "kimi_project.json").read_text())
-            env.update(kimi_provider_environment(agent_cfg, str(meta["model"]["name"])))
+            env.update(kimi_provider_environment(agent_cfg, meta["model"]["name"], meta["model"]["reasoning_effort"]))
         command = [
-            str(agent_cfg.get("command") or "kimi"),
+            agent_cfg["command"],
             "--skills-dir",
             str(skills),
             "-p",
@@ -98,7 +98,7 @@ def probe_skill_visibility(
             }
         )
         command = [
-            str(agent_cfg.get("command") or "opencode"),
+            agent_cfg["command"],
             "run",
             "--format",
             "json",

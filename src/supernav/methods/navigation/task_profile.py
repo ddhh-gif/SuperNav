@@ -24,8 +24,6 @@ class NavigationTaskProfile:
 
 def resolve_task_profile(config: Mapping[str, Any]) -> NavigationTaskProfile:
     value = config.get("benchmark_profile")
-    if value is None or value == "":
-        value = "standard"
     if value not in ("standard", "global_task"):
         raise ValueError(
             f"Unsupported benchmark_profile={value!r}; expected 'standard' or 'global_task'"

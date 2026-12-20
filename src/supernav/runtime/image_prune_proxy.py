@@ -388,8 +388,7 @@ class _ProxyConfig:
         self.retry_statuses = {
             int(s) for s in args.retry_statuses.split(",") if s.strip()
         }
-        table2_run = os.environ.get("SUPERNAV_TABLE2_RUN_DIR")
-        self.dump_dir = Path(args.dump_dir) if args.dump_dir else Path(table2_run) / "api-capture" if table2_run and request_filter is None else None
+        self.dump_dir = Path(args.dump_dir) if args.dump_dir else None
         self.lock = threading.Lock()
         self.request_seq = 0
         # No read timeout: relay stalls (observed up to ~15 min) must pass
@@ -397,7 +396,8 @@ class _ProxyConfig:
         self.client = httpx.Client(
             timeout=httpx.Timeout(None, connect=30.0),
             follow_redirects=True,
-            trust_env=True,
+            proxy=args.web_proxy,
+            trust_env=False,
         )
         if self.dump_dir is not None:
             self.dump_dir.mkdir(parents=True, exist_ok=True)
@@ -409,11 +409,17 @@ class _ProxyConfig:
 
 
 @contextmanager
-def filtered_responses_proxy(upstream: str, request_filter: Callable[[Dict[str, Any]], None]) -> Iterator[str]:
+def filtered_responses_proxy(
+    upstream: str, request_filter: Callable[[Dict[str, Any]], None], *,
+    keep_latest_items: int, retry_max: int, retry_budget_s: float,
+    retry_statuses: list[int], web_proxy: str | None,
+) -> Iterator[str]:
     """Enforce the tool/skill whitelist and retain the newest image-bearing result."""
     cfg = _ProxyConfig(argparse.Namespace(
-        upstream=upstream, keep_latest_items=1, placeholder=_DEFAULT_PLACEHOLDER,
-        retry_max=1, retry_budget_s=0, retry_statuses="", dump_dir=None,
+        upstream=upstream, keep_latest_items=keep_latest_items, placeholder=_DEFAULT_PLACEHOLDER,
+        retry_max=retry_max, retry_budget_s=retry_budget_s,
+        retry_statuses=",".join(map(str, retry_statuses)), dump_dir=None,
+        web_proxy=web_proxy,
     ), request_filter=request_filter)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _PruneProxyHandler)
     server.cfg = cfg  # type: ignore[attr-defined]
@@ -429,35 +435,35 @@ def filtered_responses_proxy(upstream: str, request_filter: Callable[[Dict[str, 
 
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--listen-host", default="127.0.0.1")
-    parser.add_argument("--listen-port", type=int, default=8993)
+    parser.add_argument("--listen-host", required=True)
+    parser.add_argument("--listen-port", type=int, required=True)
     parser.add_argument(
         "--upstream",
-        default=os.environ.get("HAB_BENCH_RELAY_UPSTREAM", "").strip(),
-        help="upstream base URL; required unless HAB_BENCH_RELAY_UPSTREAM is set",
+        required=True,
+        help="upstream base URL",
     )
     parser.add_argument(
         "--keep-latest-items",
         type=int,
-        default=1,
+        required=True,
         help="how many of the newest image-bearing input items keep images",
     )
     parser.add_argument("--placeholder", default=_DEFAULT_PLACEHOLDER)
     parser.add_argument(
         "--retry-max",
         type=int,
-        default=8,
+        required=True,
         help="max upstream attempts per request on retryable statuses/errors",
     )
     parser.add_argument(
         "--retry-budget-s",
         type=float,
-        default=240.0,
+        required=True,
         help="total seconds a request may spend retrying before passing through",
     )
     parser.add_argument(
         "--retry-statuses",
-        default="429,500,502,503,504",
+        required=True,
         help="comma-separated upstream statuses retried internally",
     )
     parser.add_argument(
@@ -465,9 +471,10 @@ def main(argv: List[str] | None = None) -> int:
         default=None,
         help="optional directory for raw (pre-rewrite) request bodies",
     )
+    parser.add_argument("--web-proxy", required=True, help="Proxy URL or direct")
     args = parser.parse_args(argv)
-    if not args.upstream or not args.upstream.strip():
-        parser.error("set --upstream or HAB_BENCH_RELAY_UPSTREAM; no upstream is configured")
+    if args.web_proxy == "direct":
+        args.web_proxy = None
 
     cfg = _ProxyConfig(args)
     server = ThreadingHTTPServer((args.listen_host, args.listen_port), _PruneProxyHandler)

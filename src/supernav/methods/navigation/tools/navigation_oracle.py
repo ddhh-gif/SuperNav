@@ -35,12 +35,12 @@ _GEO_BASED_EXECUTOR_VISUAL_NAV_HORIZON_M = 10000.0
 
 def _visual_point_geo_based_executor_mode() -> bool:
     return parse_bool_flag(
-        os.environ.get("HAB_VISUAL_POINT_GEO_BASED_EXECUTOR"), default=False
+        os.environ["HAB_VISUAL_POINT_GEO_BASED_EXECUTOR"], default=False
     )
 
 
 def _visual_point_point_only_mode() -> bool:
-    return parse_bool_flag(os.environ.get("HAB_VISUAL_POINT_POINT_ONLY"), default=False)
+    return parse_bool_flag(os.environ["HAB_VISUAL_POINT_POINT_ONLY"], default=False)
 
 
 def _visual_point_parameters_schema() -> Dict[str, Any]:
@@ -787,8 +787,7 @@ ToolRegistry.register(VisualGroundPreviewTool())
 ToolRegistry.register(VisualOverlayNavigateTool())
 ToolRegistry.register(VisualPointNavigateTool())
 
-if os.environ.get("HAB_ENABLE_ORACLE_LOCAL_NAV", "0") == "1":
-    ToolRegistry.register(OracleLocalNavigateTool())
+ToolRegistry.register(OracleLocalNavigateTool())
 
 
 __all__ = [

@@ -37,7 +37,7 @@ def score_multi_objectnav() -> None:
 def mcp() -> None:
     from supernav.backends import BACKENDS, backend_callable
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--backend", choices=BACKENDS, default="habitat")
+    parser.add_argument("--backend", choices=BACKENDS, required=True)
     selected, remaining = parser.parse_known_args()
     sys.argv = [sys.argv[0], *remaining]
     backend_callable(selected.backend, "mcp_main")()
@@ -69,18 +69,15 @@ def config() -> None:
     parser = argparse.ArgumentParser(description="Discover and inspect experiment configurations.")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="List the named experiments in configs/experiments.")
-    show = actions.add_parser("show", help="Print the composed JSON configuration.")
-    source = show.add_mutually_exclusive_group(required=True)
-    source.add_argument("--experiment", help="Name shown by supernav config list.")
-    source.add_argument("--config", help="Path to an experiment JSON file.")
+    show = actions.add_parser("show", help="Print the supplied JSON configuration.")
+    show.add_argument("--config", required=True, help="Path to the complete experiment JSON file.")
     args = parser.parse_args()
     try:
         if args.action == "list":
             for name in list_experiments():
                 print(f"{name}\t{resolve_experiment(name)}")
         else:
-            path = resolve_experiment(args.experiment) if args.experiment else args.config
-            print(json.dumps(load_experiment_config(path), indent=2, ensure_ascii=False))
+            print(json.dumps(load_experiment_config(args.config), indent=2, ensure_ascii=False))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

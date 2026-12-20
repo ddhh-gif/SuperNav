@@ -230,7 +230,7 @@ class OpenCodeAgent:
                 raise ValueError("explicit OpenCode API provider requires a model")
             opencode_config["provider"] = {
                 provider["id"]: {
-                    "npm": provider.get("npm", "@ai-sdk/openai"),
+                    "npm": provider["npm"],
                     "options": {"baseURL": provider["base_url"], "apiKey": "{env:" + provider["env_key"] + "}"},
                     "models": {selected: {"name": selected, "attachment": True, "tool_call": True}},
                 }
@@ -270,7 +270,7 @@ class OpenCodeAgent:
         stderr_path = run_dir / "stderr.log"
         export_path = run_dir / "opencode_session.json"
         command = [
-            str(agent_cfg.get("command") or "opencode"),
+            agent_cfg["command"],
             "run",
             "--format",
             "json",
@@ -285,12 +285,7 @@ class OpenCodeAgent:
         agent = agent_cfg.get("agent")
         if agent:
             command.extend(["--agent", str(agent)])
-        variant = agent_cfg.get("variant")
-        if variant:
-            command.extend(["--variant", str(variant)])
-        extra_args = agent_cfg.get("extra_args", [])
-        if isinstance(extra_args, list):
-            command.extend(str(x) for x in extra_args)
+        command.extend(["--variant", model_cfg["reasoning_effort"]])
         command.append(prompt)
 
         start = time.monotonic()
@@ -328,7 +323,7 @@ class OpenCodeAgent:
         session_id = session_id_from_raw(raw_path)
         delete_returncode = None
         if session_id:
-            opencode_bin = str(agent_cfg.get("command") or "opencode")
+            opencode_bin = agent_cfg["command"]
             with (
                 export_path.open("w", encoding="utf-8") as export_out,
                 stderr_path.open(

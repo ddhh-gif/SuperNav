@@ -33,7 +33,6 @@ def habitat_root(config: Mapping[str, Any] | None = None, *, required: bool = Fa
     config = config or {}
     environment = config.get("environment", {})
     value = environment.get("habitat_root") if isinstance(environment, Mapping) else None
-    value = value or os.environ.get("SUPERNAV_HABITAT_ROOT")
     if value:
         root = Path(os.path.expandvars(str(value))).expanduser().resolve()
         if not (root / "src_python" / "habitat_sim" / "__init__.py").is_file():
@@ -47,28 +46,25 @@ def habitat_root(config: Mapping[str, Any] | None = None, *, required: bool = Fa
 def bridge_python(config: Mapping[str, Any]) -> str:
     environment = config.get("environment", {})
     value = environment.get("python") if isinstance(environment, Mapping) else None
-    return str(value or os.environ.get("SUPERNAV_HABITAT_PYTHON") or sys.executable)
+    if not value:
+        raise ValueError("Specify environment.habitat_python")
+    return str(value)
 
 
 def scene_config_path(value: str | None, *, base: Path, config: Mapping[str, Any]) -> Path | None:
-    """Resolve external scene data without relocating simulator assets."""
-    path = resolve_path(value, base=base)
-    if path is None or path.is_file() or Path(str(value)).is_absolute():
-        return path
-    root = habitat_root(config)
-    if root is not None and (root / str(value)).is_file():
-        return (root / str(value)).resolve()
-    return path
+    """Resolve the experiment's sole dataset path."""
+    return resolve_path(value, base=base)
 
 
 def process_environment(config: Mapping[str, Any]) -> dict[str, str]:
-    environment: dict[str, str] = {"PYTHONDONTWRITEBYTECODE": "1"}
+    environment: dict[str, str] = {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        **{str(key): str(value) for key, value in config["environment"]["process_env"].items()},
+    }
     trace_dir = (config.get("environment") or {}).get("primitive_trace_dir")
     if trace_dir:
         environment["SUPERNAV_PRIMITIVE_TRACE_DIR"] = str(Path(trace_dir).expanduser().resolve())
     paths = python_paths()
-    if os.environ.get("PYTHONPATH"):
-        paths.append(os.environ["PYTHONPATH"])
     environment["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
     root = habitat_root(config)
     if root is not None:
@@ -82,16 +78,16 @@ def build_mcp_spec(
     mcp = config.get("mcp", {})
     bridge = config.get("bridge", {})
     validate_mcp_config(mcp)
-    whitelist = arm_cfg.get("tool_whitelist", [])
+    whitelist = arm_cfg["tool_whitelist"]
     if not isinstance(whitelist, list):
         raise ValueError("arm tool_whitelist must be a list")
-    host = str(bridge.get("host", "127.0.0.1"))
+    host = str(bridge["host"])
     no_proxy = ",".join(dict.fromkeys([host, "127.0.0.1", "localhost", "::1"]))
     env = process_environment(config)
     env.update({
         "NAV_BRIDGE_HOST": host,
-        "NAV_BRIDGE_PORT": str(bridge.get("port", 18911)),
-        "HAB_SENSOR_DEPTH": "1" if bool(mcp.get("sensor_depth", True)) else "0",
+        "NAV_BRIDGE_PORT": str(bridge["port"]),
+        "HAB_SENSOR_DEPTH": "1" if mcp["sensor_depth"] else "0",
         "HAB_MCP_TOOL_WHITELIST": ",".join(str(value) for value in whitelist),
         "NO_PROXY": no_proxy,
         "no_proxy": no_proxy,
@@ -102,24 +98,12 @@ def build_mcp_spec(
         if isinstance(extra, Mapping):
             env.update({str(key): str(value) for key, value in extra.items()})
     env.update(task_profile_environment(config, arm_cfg))
-    transport = str(mcp.get("transport", "stdio"))
-    command = str(mcp.get("command") or sys.executable)
-    args = tuple(str(value) for value in mcp.get(
-        "args", ("-m", "supernav", "mcp", "--transport", transport)
-    ))
-    canonical_server = args[:3] == ("-m", "supernav", "mcp")
-    http_args = mcp.get("http_args")
-    if http_args is None and canonical_server:
-        http_args = list(args)
-        if "--transport" in http_args:
-            index = http_args.index("--transport")
-            if index + 1 >= len(http_args):
-                raise ValueError("mcp.args --transport requires a value")
-            http_args[index + 1] = "streamable-http"
-        else:
-            http_args.extend(("--transport", "streamable-http"))
+    transport = str(mcp["transport"])
+    command = bridge_python(config)
+    args = ("-m", "supernav", "mcp", "--backend", "habitat", "--transport", transport)
+    http_args = ("-m", "supernav", "mcp", "--backend", "habitat", "--transport", "streamable-http")
     return MCPServerSpec(
-        name=str(mcp.get("name", "habitat-gs")),
+        name=str(mcp["name"]),
         command=command,
         args=args,
         environment=env,

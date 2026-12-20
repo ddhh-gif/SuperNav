@@ -47,7 +47,6 @@ from supernav.evaluation.measurement.model_visible_gt_guard import (
 from supernav.methods.navigation.tools._common import parse_bool_flag
 from supernav.backends.habitat.bridge_client import BridgeClient
 from supernav.runtime.support.config import (
-    load_dotenv_from_project,
     restrict_bind_host_to_loopback,
 )
 from supernav.runtime.support.image_io import (
@@ -84,16 +83,16 @@ _mcp_tool_sequence = 0
 
 
 def _spatial_memory_enabled() -> bool:
-    return parse_bool_flag(os.environ.get("HAB_MCP_SPATIAL_MEMORY"), default=False)
+    return os.environ["HAB_MCP_SPATIAL_MEMORY"] == "1"
 
 
 def _global_task_mode() -> bool:
-    return parse_bool_flag(os.environ.get("HAB_MCP_GLOBAL_TASK"), default=False)
+    return os.environ["HAB_MCP_GLOBAL_TASK"] == "1"
 
 
 _spatial_memory = SpatialMemoryLedger(
-    max_junctions=int(os.environ.get("HAB_MCP_SPATIAL_MEMORY_JUNCTIONS", "3")),
-    long_move_m=float(os.environ.get("HAB_MCP_SPATIAL_MEMORY_LONG_MOVE_M", "3.0")),
+    max_junctions=int(os.environ["HAB_MCP_SPATIAL_MEMORY_JUNCTIONS"]),
+    long_move_m=float(os.environ["HAB_MCP_SPATIAL_MEMORY_LONG_MOVE_M"]),
 )
 
 # Multi-goal episode ledger; reloaded from HAB_MCP_NAV_GOALS_JSON on each
@@ -123,18 +122,15 @@ _mcp_passability_state: Dict[str, Any] = _new_mcp_passability_state()
 
 
 def _mcp_gate_enabled() -> bool:
-    return parse_bool_flag(os.environ.get(_MCP_GATE_ENV), default=True)
+    return os.environ[_MCP_GATE_ENV] == "1"
 
 
 def _mcp_capture_height_y() -> float:
-    return float(os.environ.get("HAB_SENSOR_CAM_HEIGHT", "1.2"))
+    return float(os.environ["HAB_SENSOR_CAM_HEIGHT"])
 
 
 def _artifacts_dir() -> str:
-    return os.environ.get(
-        "NAV_ARTIFACTS_DIR",
-        str(workspace_root() / "data" / "runs" / "artifacts"),
-    )
+    return os.environ["NAV_ARTIFACTS_DIR"]
 
 
 _trajectory_log = McpTrajectoryLog(_artifacts_dir())
@@ -506,24 +502,12 @@ def _llm_rgb_image_paths(paths: List[str], *, max_images: int) -> List[str]:
 
 
 def _visible_target_overlays_enabled() -> bool:
-    return parse_bool_flag(
-        os.environ.get("HAB_MCP_VISIBLE_TARGET_OVERLAYS"),
-        default=False,
-    )
+    return os.environ["HAB_MCP_VISIBLE_TARGET_OVERLAYS"] == "1"
 
 
 _VISIBLE_TARGET_OVERLAY_MAX_OBJECTS_ENV = "HAB_MCP_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS"
-_DEFAULT_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS = 4
-
-
 def _visible_target_overlay_max_objects() -> int:
-    raw = os.environ.get(_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS_ENV)
-    if raw is None or raw == "":
-        return _DEFAULT_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return _DEFAULT_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS
+    return max(0, int(os.environ[_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS_ENV]))
 
 
 def _rgb_only_paths(paths: List[str]) -> List[str]:
@@ -580,7 +564,7 @@ def _normalize_panorama_images(body: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _front_only_observation() -> bool:
-    return os.environ.get("HAB_MCP_OBSERVATION_MODE", "surround") == "front"
+    return os.environ["HAB_MCP_OBSERVATION_MODE"] == "front"
 
 
 def _cache_mcp_panorama_images(rows: List[Dict[str, Any]]) -> None:
@@ -659,18 +643,14 @@ def _apply_benchmark_init_defaults(
         return args
     raw = os.environ.get("HAB_MCP_INIT_DEFAULTS_JSON", "").strip()
     if not raw:
-        return args
-    try:
-        defaults = json.loads(raw)
-    except json.JSONDecodeError:
-        return args
+        raise ValueError("Global navigation requires explicit episode initialization parameters")
+    defaults = json.loads(raw)
     if not isinstance(defaults, dict):
-        return args
-    merged = dict(args)
-    # The benchmark owns episode selection and spawn.  Agent-supplied values
-    # must not override the private row metadata injected by the harness.
-    merged.update(defaults)
-    return merged
+        raise ValueError("Invalid episode initialization parameters")
+    for key in defaults.keys() & args.keys():
+        if args[key] != defaults[key]:
+            raise ValueError(f"Conflicting initialization parameter: {key}")
+    return {**defaults, **args}
 
 
 def _next_mcp_tool_sequence(*, reset: bool = False) -> int:
@@ -1768,9 +1748,7 @@ mcp = FastMCP(
 def _mcp_tool_allowed_by_whitelist(name: str) -> bool:
     if _front_only_observation() and name in {"hab_panorama", "hab_look_around"}:
         return False
-    raw = os.environ.get("HAB_MCP_TOOL_WHITELIST", "").strip()
-    if not raw:
-        return True
+    raw = os.environ["HAB_MCP_TOOL_WHITELIST"].strip()
     return name in {item.strip() for item in raw.split(",") if item.strip()}
 
 
@@ -2059,9 +2037,7 @@ def hab_see(session_id: str) -> Image:
     return Image(path=path, format="png")
 
 
-if os.environ.get(
-    "HAB_ENABLE_LEGACY_SEE", "0"
-) == "1" and _mcp_tool_allowed_by_whitelist("hab_see"):
+if _mcp_tool_allowed_by_whitelist("hab_see"):
     mcp.add_tool(
         hab_see,
         name="hab_see",
@@ -2223,9 +2199,7 @@ def hab_look_around(session_id: str, num_views: int = 6, target: str = ""):
 # hab_look_around is the benchmark's arm-2 ("Tool") capability. Register it only
 # when explicitly enabled, so the baseline / skill arms physically lack it and
 # each arm gets a clean, deterministic tool set (independent of --allowedTools).
-if os.environ.get(
-    "HAB_ENABLE_LOOK_AROUND", "0"
-) == "1" and _mcp_tool_allowed_by_whitelist("hab_look_around"):
+if _mcp_tool_allowed_by_whitelist("hab_look_around"):
     mcp.add_tool(hab_look_around, name="hab_look_around", structured_output=False)
 
 
@@ -2239,56 +2213,31 @@ def resolve_mcp_bind_host(host: str | None) -> str:
 def main() -> None:
     import argparse
 
-    load_dotenv_from_project()
-
-    # Re-configure bridge after dotenv load
-    host = os.environ.get("NAV_BRIDGE_HOST", "127.0.0.1")
-    port = int(os.environ.get("NAV_BRIDGE_PORT", "18911"))
+    host = os.environ["NAV_BRIDGE_HOST"]
+    port = int(os.environ["NAV_BRIDGE_PORT"])
     _bridge.configure(host=host, port=port)
 
     parser = argparse.ArgumentParser(description="habitat-gs MCP server")
     parser.add_argument(
         "--transport",
         choices=["stdio", "sse", "streamable-http"],
-        default="stdio",
-        help="MCP transport (default: stdio)",
+        required=True,
+        help="MCP transport",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=18912,
-        help="HTTP port for sse/streamable-http (default: 18912)",
+        help="HTTP port for sse/streamable-http",
     )
-    gate_group = parser.add_mutually_exclusive_group()
-    gate_group.add_argument(
-        "--enable-mcp-gate",
-        dest="mcp_gate_enabled",
-        action="store_true",
-        default=None,
-        help=(
-            "Enable MCP-only forward passability and collision recovery gates "
-            f"(overrides {_MCP_GATE_ENV})."
-        ),
-    )
-    gate_group.add_argument(
-        "--disable-mcp-gate",
-        dest="mcp_gate_enabled",
-        action="store_false",
-        help=(
-            "Disable MCP-only forward passability and collision recovery gates "
-            f"(overrides {_MCP_GATE_ENV})."
-        ),
-    )
-    args = parser.parse_args()
-    if args.mcp_gate_enabled is not None:
-        os.environ[_MCP_GATE_ENV] = "1" if args.mcp_gate_enabled else "0"
     parser.add_argument(
         "--host",
-        default=os.environ.get("NAV_MCP_HOST", "127.0.0.1"),
-        help="HTTP host for sse/streamable-http (default: 127.0.0.1)",
+        help="HTTP host for sse/streamable-http",
     )
     args = parser.parse_args()
-    args.host = resolve_mcp_bind_host(args.host)
+    if args.transport != "stdio":
+        if args.host is None or args.port is None:
+            parser.error("HTTP MCP transport requires explicit --host and --port")
+        args.host = resolve_mcp_bind_host(args.host)
 
     print(
         f"habitat-gs MCP server starting (transport={args.transport}, "

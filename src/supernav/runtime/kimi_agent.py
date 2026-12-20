@@ -485,7 +485,7 @@ class KimiAgent:
             if not selected:
                 raise ValueError("explicit Kimi API provider requires a model")
             for config_root in (kimi_home, app_home):
-                (config_root / "config.toml").write_text(kimi_provider_config(provider, selected), encoding="utf-8")
+                (config_root / "config.toml").write_text(kimi_provider_config(provider, selected, model_cfg["reasoning_effort"]), encoding="utf-8")
         else:
             _copy_kimi_auth(source_home=source_home, kimi_home=kimi_home)
         spec = resolve_mcp_spec(workspace_root=workspace_root, config=config, arm_cfg=arm_cfg)
@@ -551,15 +551,12 @@ class KimiAgent:
             project_dir=project_dir, stderr_path=stderr_path, port=mcp_port
         )
 
-        command = [str(agent_cfg.get("command") or "kimi")]
+        command = [agent_cfg["command"]]
         selected_model = model_name(model_cfg)
         if selected_model and not configured_provider(agent_cfg):
             command.extend(["--model", selected_model])
         if bool(agent_cfg.get("yolo", False)):
             command.append("-y")
-        extra_args = agent_cfg.get("extra_args", [])
-        if isinstance(extra_args, list):
-            command.extend(_without_skills_dir([str(x) for x in extra_args]))
         skills_root = project_dir / ".kimi-code" / "skills"
         if skills_root.is_dir():
             command.extend(["--skills-dir", str(skills_root)])
@@ -576,7 +573,7 @@ class KimiAgent:
         env["HOME"] = str(kimi_home)
         env["KIMI_HOME"] = str(kimi_home / ".kimi-code")
         env["KIMI_CODE_HOME"] = str(kimi_home / ".kimi-code")
-        env.update(kimi_provider_environment(agent_cfg, str(selected_model or "")))
+        env.update(kimi_provider_environment(agent_cfg, selected_model, model_cfg["reasoning_effort"]))
 
         start = time.monotonic()
         try:
@@ -602,7 +599,7 @@ class KimiAgent:
         kimi_session_id = _kimi_session_id_from_raw(raw_path)
         if proc.returncode == 0:
             export_rc = _export_kimi_session(
-                command=str(agent_cfg.get("command") or "kimi"),
+                command=agent_cfg["command"],
                 session_id=kimi_session_id,
                 kimi_home=kimi_home,
                 project_dir=project_dir,

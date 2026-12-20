@@ -61,12 +61,8 @@ def merged_arm(config: Mapping[str, Any], arm_name: str) -> Dict[str, Any]:
     raw = arms[arm_name]
     if not isinstance(raw, dict):
         raise ValueError(f"arm {arm_name!r} must be an object")
-    parent_name = raw.get("extends")
-    if parent_name:
-        parent = merged_arm(config, str(parent_name))
-        merged = dict(parent)
-        merged.update({k: v for k, v in raw.items() if k != "extends"})
-        return merged
+    if "extends" in raw:
+        raise ValueError(f"arm {arm_name!r} must be a complete configuration")
     return dict(raw)
 
 

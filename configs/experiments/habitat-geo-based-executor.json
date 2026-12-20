@@ -1,17 +1,58 @@
 {
-  "extends": [
-    "../agents/codex-user.json",
-    "../models/gpt-6-astra-medium.json",
-    "../backends/habitat.json",
-    "../methods/geo-based-executor.json"
-  ],
   "workspace_root": ".",
-  "output_dir": "data/runs/habitat-geo-based-executor",
-  "scene_dataset_config_file": "${SUPERNAV_SCENE_DATASET_CONFIG}",
-  "bridge": {
-    "host": "127.0.0.1",
-    "port": 18911
-  },
+  "output_dir": null,
+  "visuals_root": null,
   "instructions_file": null,
-  "prompts_dir": "configs/benchmarks/global_task/prompts"
+  "scene_dataset_config_file": null,
+  "environment": {"backend": "habitat", "python": null, "habitat_root": null, "process_env": {}},
+  "benchmark_profile": "global_task",
+  "prompts_dir": "configs/benchmarks/global_task/prompts",
+  "agent_instructions": null,
+  "agent_policy": null,
+  "agent": "codex",
+  "model": {"name": null, "reasoning_effort": null},
+  "agents": {
+    "codex": {
+      "command": null,
+      "provider_mode": null,
+      "provider": {"id": null, "base_url": null},
+      "auth_file": null,
+      "timeout_s": null,
+      "sandbox": null,
+      "approval": null,
+      "mcp_tools_approval": null,
+      "mcp_startup_timeout_s": null,
+      "mcp_tool_timeout_s": null,
+      "skip_git_repo_check": null,
+      "image_history": {
+        "keep_latest_items": null, "retry_max": null,
+        "retry_budget_s": null, "retry_statuses": null, "web_proxy": null
+      }
+    }
+  },
+  "bridge": {"host": null, "port": null, "per_episode": null, "startup_timeout_s": null},
+  "mcp": {
+    "name": "habitat-gs", "transport": "stdio", "sensor_depth": true,
+    "environment": {
+      "HAB_GPU_DEVICE_ID": null, "HAB_ALLOW_SLIDING": null,
+      "HAB_MCP_GATE_ENABLED": "0",
+      "HAB_MCP_SPATIAL_MEMORY_JUNCTIONS": null, "HAB_MCP_SPATIAL_MEMORY_LONG_MOVE_M": null,
+      "HAB_MCP_VISIBLE_TARGET_OVERLAY_MAX_OBJECTS": null,
+      "HAB_SENSOR_WIDTH": null, "HAB_SENSOR_HEIGHT": null, "HAB_SENSOR_HFOV": null,
+      "HAB_DEFAULT_AGENT_NAVMESH": null, "HAB_MCP_SPATIAL_MEMORY": "0",
+      "HAB_MCP_VISIBLE_TARGET_OVERLAYS": "0", "HAB_MCP_MINIMAL_TASK": "0",
+      "HAB_VISUAL_POINT_POINT_ONLY": "1", "HAB_VISUAL_POINT_GEO_BASED_EXECUTOR": "1"
+    }
+  },
+  "skill_runtime": {"root": null, "skill_set_id": null, "visibility_gate": null, "visibility_timeout_s": null},
+  "arms": {
+    "default": {
+      "movement": "visual_point", "skill_mode": "native", "prompt_mode": "full",
+      "skill_name": "global-navigation-geo-based-executor",
+      "skill_names": ["global-navigation-geo-based-executor", "localnav-pointnav-geo-based-executor"],
+      "tool_whitelist": ["hab_init_scene", "hab_turn", "hab_visual_point_navigate", "hab_close_session"],
+      "environment": {"HAB_MCP_OBSERVATION_MODE": "surround"}
+    }
+  },
+  "selection": {"arms": ["default"], "task_ids": [], "reps": null, "rep_start": null, "include_hard": null, "sweep_id": null}
 }

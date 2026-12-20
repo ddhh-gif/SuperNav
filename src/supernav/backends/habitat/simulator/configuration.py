@@ -31,10 +31,10 @@ def make_configuration(settings: Mapping[str, Any]):
     from habitat_sim.utils.settings import make_cfg
 
     config = make_cfg(dict(settings))
-    config.sim_cfg.gpu_device_id = int(os.environ.get("HAB_GPU_DEVICE_ID", "0"))
+    config.sim_cfg.gpu_device_id = int(os.environ["HAB_GPU_DEVICE_ID"])
     if "allow_sliding" in settings:
         config.sim_cfg.allow_sliding = bool(settings["allow_sliding"])
-    elif os.environ.get("HAB_ALLOW_SLIDING", "1") == "0":
+    elif os.environ["HAB_ALLOW_SLIDING"] == "0":
         config.sim_cfg.allow_sliding = False
     agent_id = int(settings.get("default_agent", 0))
     if agent_id < 0 or agent_id >= len(config.agents):

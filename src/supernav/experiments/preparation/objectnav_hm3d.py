@@ -107,7 +107,6 @@ def build_rows(
                     "slug": f"{category}-{scene_hash}-{ep_id}".lower(),
                     "text": f"Find and approach a {category.replace('_', ' ')}.",
                     "scene": scene_hash,
-                    "scene_dataset_config_file": scene_dataset_config,
                     "spawn": {
                         "start_position": [float(v) for v in ep["start_position"]],
                         "start_rotation": [float(v) for v in ep["start_rotation"]],
@@ -170,19 +169,6 @@ def write_config(
     config["scene_dataset_config_file"] = scene_dataset_config
     config["output_dir"] = output_dir
     config["instructions_file"] = str(instructions_path)
-    # Multi-hop searches can exceed the 1800 s template default; a timeout kill
-    # loses all episode artifacts, so give benchmark episodes generous headroom.
-    # The 30 s MCP startup budget is also too tight on cold NFS python imports —
-    # episodes die in the codex session handshake before turn 1, so widen it.
-    for agent_cfg in (config.get("agents") or {}).values():
-        if isinstance(agent_cfg, dict):
-            if "timeout_s" in agent_cfg:
-                agent_cfg["timeout_s"] = 3600
-            if "mcp_startup_timeout_s" in agent_cfg:
-                agent_cfg["mcp_startup_timeout_s"] = 180
-    # Keep the dataset's official navmesh: default recompute would override it.
-    mcp_env = config.setdefault("mcp", {}).setdefault("environment", {})
-    mcp_env["HAB_DEFAULT_AGENT_NAVMESH"] = "0"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
@@ -192,8 +178,7 @@ def main() -> int:
     parser.add_argument("--episodes-root", type=Path, default=DEFAULT_EPISODES_ROOT, required=not DEFAULT_EPISODES_ROOT)
     parser.add_argument("--split", default="val", help="val | val_mini | train")
     parser.add_argument(
-        "--scene-dataset-config", default=DEFAULT_SCENE_DATASET_CONFIG,
-        required=not DEFAULT_SCENE_DATASET_CONFIG
+        "--scene-dataset-config", required=True
     )
     parser.add_argument("--sensor-height", type=float, default=DEFAULT_SENSOR_HEIGHT)
     parser.add_argument("--template-config", type=Path, help="Canonical experiment recipe; required unless --no-config.")

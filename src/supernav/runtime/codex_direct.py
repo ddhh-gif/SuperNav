@@ -6,17 +6,16 @@ from pathlib import Path
 from typing import Mapping
 
 
-def direct_mcp_overrides(
+def prepare_direct_mcp_catalog(
     command: str,
     project_dir: Path,
     environment: Mapping[str, str],
     model: str | None,
-    provider_overrides: list[str],
-) -> list[str]:
+) -> Path:
     if not model:
         raise ValueError("Direct MCP experiments require an explicit model")
     result = subprocess.run(
-        [command, "debug", "models", *provider_overrides],
+        [command, "debug", "models"],
         cwd=project_dir,
         env=dict(environment),
         capture_output=True,
@@ -34,11 +33,7 @@ def direct_mcp_overrides(
         entry["supports_search_tool"] = False
     catalog_path = project_dir.resolve() / "direct_mcp_models.json"
     catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2))
-    return [
-        "-c", f"model_catalog_json={json.dumps(str(catalog_path))}",
-        "-c", "features.code_mode=false",
-        "-c", "features.code_mode_only=false",
-    ]
+    return catalog_path
 
 
 def validate_direct_mcp_session(session_path: Path) -> None:

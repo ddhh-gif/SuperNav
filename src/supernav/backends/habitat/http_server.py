@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-from supernav.runtime.support.config import restrict_bind_host_to_loopback, load_dotenv_from_project
+from supernav.runtime.support.config import restrict_bind_host_to_loopback
 
 
 from supernav.backends.habitat.loader import prepare_simulator_import
@@ -266,7 +266,6 @@ def _configure_logging(log_level: str, log_format: str) -> None:
 def main() -> int:
     global HabitatAdapter
 
-    load_dotenv_from_project()
 
     parser = build_parser()
     args = parser.parse_args()

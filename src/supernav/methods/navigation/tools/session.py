@@ -27,11 +27,6 @@ _COMPLETION_STATUSES = {"achieved", "blocked", "timeout", "error"}
 # ---------------------------------------------------------------------------
 
 
-def _default_scene_dataset_config() -> str:
-    """Return the operator's explicit dataset binding, if configured."""
-    return os.environ.get("HAB_DEFAULT_DATASET_CONFIG", "")
-
-
 class InitSceneTool:
     """Initialize a fresh simulator session. Mutates ctx.session_id and
     ctx.is_gaussian from the bridge's response."""
@@ -131,18 +126,17 @@ class InitSceneTool:
     def execute(self, args: Dict[str, Any], ctx: ToolContext) -> ToolResult:
         payload: Dict[str, Any] = {}
 
-        scene = args.get("scene") or os.environ.get("HAB_DEFAULT_SCENE")
+        scene = args.get("scene")
         if not scene:
-            return ToolResult(ok=False, body={}, error="Provide scene or configure HAB_DEFAULT_SCENE")
+            return ToolResult(ok=False, body={}, error="Provide scene")
         payload["scene"] = scene
 
-        ds_config = (
-            args.get("scene_dataset_config_file") or _default_scene_dataset_config()
-        )
-        if ds_config:
-            payload["scene_dataset_config_file"] = ds_config
+        ds_config = args.get("scene_dataset_config_file")
+        if not ds_config:
+            return ToolResult(ok=False, body={}, error="Provide scene_dataset_config_file")
+        payload["scene_dataset_config_file"] = ds_config
 
-        _depth_default = os.environ.get("HAB_SENSOR_DEPTH", "1") == "1"
+        _depth_default = os.environ["HAB_SENSOR_DEPTH"] == "1"
         depth_enabled = parse_bool_flag(
             args.get("depth", _depth_default), default=_depth_default
         )
@@ -150,15 +144,14 @@ class InitSceneTool:
         third_person_enabled = parse_bool_flag(
             args.get("third_person", False), default=False
         )
-        sensor_height = args.get(
-            "sensor_height",
-            os.environ.get("HAB_SENSOR_CAM_HEIGHT", "1.5"),
-        )
+        sensor_height = args.get("sensor_height")
+        if sensor_height is None:
+            return ToolResult(ok=False, body={}, error="Provide sensor_height")
         payload["sensor"] = {
-            "width": int(os.environ.get("HAB_SENSOR_WIDTH", "512")),
-            "height": int(os.environ.get("HAB_SENSOR_HEIGHT", "512")),
+            "width": int(os.environ["HAB_SENSOR_WIDTH"]),
+            "height": int(os.environ["HAB_SENSOR_HEIGHT"]),
             "sensor_height": float(sensor_height),
-            "hfov": int(os.environ.get("HAB_SENSOR_HFOV", "90")),
+            "hfov": int(os.environ["HAB_SENSOR_HFOV"]),
             "color_sensor": True,
             "depth_sensor": depth_enabled,
             "semantic_sensor": semantic_enabled,
@@ -174,13 +167,12 @@ class InitSceneTool:
         # have it recomputed with default agent settings, or episode geodesic
         # distances diverge from the official ones. Only emitted when disabled
         # so existing sessions keep the harness default untouched.
-        _navmesh_default = os.environ.get("HAB_DEFAULT_AGENT_NAVMESH", "1") == "1"
+        _navmesh_default = os.environ["HAB_DEFAULT_AGENT_NAVMESH"] == "1"
         default_agent_navmesh = parse_bool_flag(
             args.get("default_agent_navmesh", _navmesh_default),
             default=_navmesh_default,
         )
-        if not default_agent_navmesh:
-            payload["default_agent_navmesh"] = False
+        payload["default_agent_navmesh"] = default_agent_navmesh
 
         # Clear any prior session_id so the bridge knows this is a new
         # session, not a re-init of the current one. Clear BOTH sides

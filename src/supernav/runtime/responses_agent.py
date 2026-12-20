@@ -16,14 +16,10 @@ from supernav.runtime.streams import iter_json_lines, tool_result_payload
 
 
 def provider_settings(agent_cfg):
-    provider = configured_provider(agent_cfg) or {}
-    base_url = provider.get("base_url") or os.environ.get(
-        "OPENAI_BASE_URL", "https://api.openai.com/v1"
-    )
-    env_key = provider.get("env_key") or os.environ.get(
-        "SUPERNAV_RESPONSES_API_KEY_ENV", "OPENAI_API_KEY"
-    )
-    return base_url.rstrip("/"), env_key
+    provider = configured_provider(agent_cfg)
+    if provider is None:
+        raise ValueError("Specify the API provider in the experiment configuration")
+    return provider["base_url"].rstrip("/"), provider["env_key"]
 
 
 def record(file, event_type, **fields):
@@ -57,6 +53,7 @@ class ResponsesAgent:
     name = "responses"
 
     def prepare_project(self, *, run_dir, workspace_root, config, arm_cfg, agent_cfg, model_cfg):
+        self.reasoning_effort = model_cfg["reasoning_effort"]
         self.spec = resolve_mcp_spec(workspace_root=workspace_root, config=config, arm_cfg=arm_cfg)
         self.whitelist = set(arm_cfg.get("tool_whitelist") or ())
         self.benchmark_environment = dict(arm_cfg.get("_benchmark_process_environment") or {})
@@ -156,6 +153,7 @@ class ResponsesAgent:
             turn += 1
             body = json.dumps({
                 "model": model,
+                "reasoning": {"effort": self.reasoning_effort},
                 "input": history,
                 "tools": schemas,
                 "parallel_tool_calls": False,

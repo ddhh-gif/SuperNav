@@ -21,18 +21,20 @@ def episode_bridge(
     live_context: dict | None = None,
     provenance_path: Path | None = None,
 ):
-    bridge = config.get("bridge", {})
-    if dry_run or not bridge.get("per_episode", False):
+    bridge = config["bridge"]
+    if dry_run or not bridge["per_episode"]:
         yield
         return
-    host = bridge.get("host", "127.0.0.1")
+    host = bridge["host"]
     if host != "127.0.0.1":
         raise BridgeStartupError("per_episode bridge requires host 127.0.0.1")
     with socket.socket() as probe:
         if probe.connect_ex((host, port)) == 0:
             raise BridgeStartupError(f"Bridge port {port} is already occupied")
-    env = dict(os.environ)
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("HAB_", "NAV_", "SUPERNAV_HABITAT_"))}
     env.update(process_environment(config))
+    env.update(config["_bridge_environment"])
     if provenance_path is not None:
         env["SUPERNAV_SIMULATOR_PROVENANCE_FILE"] = str(provenance_path.resolve())
     if env.get("SUPERNAV_LIVE_DIR") and live_context:
@@ -60,7 +62,7 @@ def episode_bridge(
         )
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            deadline = time.monotonic() + float(bridge.get("startup_timeout_s", 120))
+            deadline = time.monotonic() + float(bridge["startup_timeout_s"])
             while True:
                 if process.poll() is not None:
                     raise BridgeStartupError(f"Bridge exited; see {log_path}")
